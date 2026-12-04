@@ -18,12 +18,12 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: s4 Vorlagen & CLI-Befehle anzeigen
+      - name: ARM Toolchains & CLI-Syntax auslesen
         run: |
           cd s4
-          echo "=== CLI ENDE VON ./s4 ==="
-          tail -n 60 s4
-          echo "=== VORLAGE cortexa15hf_oealliance.yaml ==="
-          cat defaults/templates/cortexa15hf_oealliance.yaml
-          echo "=== VORLAGE toolchains.yaml ==="
-          head -n 60 defaults/toolchains.yaml
+          echo "=== CLI IN s4.py ==="
+          cat s4.py
+          echo "=== ARM TOOLCHAINS IN toolchains.yaml ==="
+          grep -B 1 -A 10 "arch: arm" defaults/toolchains.yaml
+          echo "=== DEFAULT NATIVE TARGET ==="
+          cat defaults/native.yaml
