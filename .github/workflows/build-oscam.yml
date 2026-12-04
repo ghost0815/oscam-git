@@ -47,10 +47,10 @@ jobs:
           python3 -c '
           import os, subprocess, yaml
           from pathlib import Path
+          from core.paths import Paths
 
-          def_file = Path("defaults/repos.yaml")
-          def_data = yaml.safe_load(def_file.read_text(encoding="utf-8"))
-          def_repos = def_data.get("repos", def_data) if isinstance(def_data, dict) else def_data
+          paths = Paths.detect()
+          paths.ensure_dirs()
 
           local_src = Path("../s4-config/repos.local.yaml")
           local_dst = Path("data/repos.local.yaml")
@@ -58,12 +58,13 @@ jobs:
               local_dst.write_text(local_src.read_text(encoding="utf-8"), encoding="utf-8")
               print("s4-config/repos.local.yaml übernommen")
 
-          all_repos = list(def_repos)
-          if local_dst.exists():
-              ld = yaml.safe_load(local_dst.read_text(encoding="utf-8"))
-              lr = ld.get("repos", ld) if isinstance(ld, dict) else ld
-              if isinstance(lr, list):
-                  all_repos.extend(lr)
+          all_repos = []
+          for p in (paths.repos_config, local_dst):
+              if p and Path(p).exists():
+                  ld = yaml.safe_load(Path(p).read_text(encoding="utf-8"))
+                  lr = ld.get("repos", ld) if isinstance(ld, dict) else ld
+                  if isinstance(lr, list):
+                      all_repos.extend(lr)
 
           current = {}
           for r in all_repos:
