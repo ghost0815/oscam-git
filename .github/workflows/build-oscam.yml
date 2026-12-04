@@ -1,0 +1,55 @@
+name: Build OSCam IPK with SimpleBuild 4
+
+on:
+  workflow_dispatch: # Manueller Start über GitHub UI
+  schedule:
+    - cron: '0 4 * * 1' # Optional: Jeden Montag um 04:00 Uhr UTC
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Eigenes Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: System-Abhängigkeiten installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3 python3-pip git make gcc g++ cmake upx-ucl
+
+      - name: SimpleBuild 4 (s4) klonen
+        run: |
+          git clone https://git.streamboard.tv/common/simplebuild4.git s4
+
+      - name: Eigenes Target einspielen & Binary bauen
+        run: |
+          mkdir -p s4/data/targets
+          cp s4-config/targets/*.yaml s4/data/targets/
+          cd s4
+          # Baut das Target im CLI-Modus (Name entspricht dem YAML-Dateinamen ohne .yaml)
+          ./s4 build arm_v7
+
+      - name: IPK-Paket schnüren
+        run: |
+          # Gebaute OSCam-Binary in die IPK-Struktur kopieren
+          BINARY=$(find s4/ -type f -name "oscam*" -executable | head -n 1)
+          cp "$BINARY" ipk-template/usr/bin/oscam
+          chmod 755 ipk-template/usr/bin/oscam
+          chmod 755 ipk-template/CONTROL/*
+
+          # IPK-Baustruktur erstellen
+          mkdir -p build_ipk
+          echo "2.0" > build_ipk/debian-binary
+          tar --numeric-owner --group=0 --owner=0 -czf build_ipk/control.tar.gz -C ipk-template/CONTROL .
+          tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf build_ipk/data.tar.gz -C ipk-template .
+
+          # Finales IPK-Archiv packen (ar-Format)
+          cd build_ipk
+          ar r ../oscam-custom.ipk debian-binary control.tar.gz data.tar.gz
+
+      - name: IPK als Download-Artefakt bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscam-ipk
+          path: oscam-custom.ipk
