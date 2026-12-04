@@ -1,5 +1,11 @@
-repos:
+name: arm_v7
+description: "Vu+ 4K ARMv7a (OpenATV, OpenPLi 9, VTi)"
+sources:
   - name: mbedtls-openssl
-    url: https://streamboard.tv
-    branch: mbedtls-openssl
-    vcs: git
+    update_before_build: true
+  - name: default
+    update_before_build: true
+toolchains:
+  - name: vuplus4k_armv7a
+    use_compress: "1"
+    compress_level: "--lzma"
