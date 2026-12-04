@@ -1,0 +1,26 @@
+#!/bin/sh
+case "$1" in
+start)
+    ulimit -s 1024
+    /usr/bin/oscam -b -r 2 -c /etc/tuxbox/config/oscam
+    ;;
+stop)
+    killall -9 oscam 2>/dev/null
+    ;;
+restart|reload)
+    $0 stop
+    sleep 1
+    $0 start
+    ;;
+version)
+    /usr/bin/oscam -V | grep Version | awk '{print $2}'
+    ;;
+info)
+    echo "OSCam"
+    ;;
+*)
+    echo "Usage: $0 start|stop|restart"
+    exit 1
+    ;;
+esac
+exit 0
