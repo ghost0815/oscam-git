@@ -1,7 +1,9 @@
-name: Build OSCam IPKs (Vu+ 4K - OpenATV, OpenPLi 9, VTi)
+name: Build OSCam IPKs (Vu+ 4K - mbedTLS & Master)
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
 
 jobs:
   build:
@@ -23,16 +25,56 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: Toolchain & Libraries aus Cache laden
+      - name: Toolchain, Libraries & Commit-Status aus Cache laden
         uses: actions/cache@v5
         with:
           path: |
             s4/data/toolchains
             s4/data/toolchains.local.yaml
             s4/data/downloads
-          key: s4-vuplus4k-armv7a-openssl-v3
+            s4/data/last_commits.txt
+          key: s4-vuplus4k-armv7a-dual-${{ github.run_id }}
+          restore-keys: |
+            s4-vuplus4k-armv7a-dual-
+            s4-vuplus4k-armv7a-openssl-v3
 
-      - name: Toolchain & Libraries (OpenSSL, libdvbcsa, libusb) einrichten & OSCam bauen
+      - name: Prüfen ob neue OSCam-Commits vorliegen
+        id: check_commits
+        run: |
+          cd s4
+          python3 -c '
+          import subprocess, yaml
+          from pathlib import Path
+
+          repos_file = Path("defaults/repos.yaml")
+          data = yaml.safe_load(repos_file.read_text(encoding="utf-8"))
+          repos = data.get("repos", data) if isinstance(data, dict) else data
+
+          current = {}
+          for r in repos:
+              name = r.get("name")
+              if name in ("mbedtls-openssl", "default"):
+                  url = r.get("url")
+                  branch = r.get("branch", "HEAD")
+                  out = subprocess.check_output(["git", "ls-remote", url, branch], text=True).strip()
+                  sha = out.split()[0] if out else "unknown"
+                  current[name] = sha
+
+          state_str = f"mbedtls={current.get(\"mbedtls-openssl\", \"\")};default={current.get(\"default\", \"\")}"
+          print("Aktuelle Remote-Commits:", state_str)
+
+          last_file = Path("data/last_commits.txt")
+          last_str = last_file.read_text(encoding="utf-8").strip() if last_file.exists() else ""
+          print("Letzter gebauter Stand:", last_str)
+
+          changed = (state_str != last_str)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"changed={\"true\" if changed else \"false\"}\n")
+              f.write(f"state={state_str}\n")
+          ' 2>/dev/null || echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Toolchain & Libraries einrichten & beide OSCam-Branches bauen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         run: |
           mkdir -p s4/data/targets s4/data/bin
           cp -v s4-config/targets/*.yaml s4/data/targets/
@@ -60,7 +102,6 @@ jobs:
           tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
           print("Gewählte Toolchain:", tc.name)
 
-          # 1. Toolchain installieren (falls nicht aus Cache geladen)
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
@@ -72,7 +113,6 @@ jobs:
               else:
                   installer(tc, paths, reg, print)
 
-          # 2. Benötigte Libraries (OpenSSL, libdvbcsa, libusb) ins Sysroot bauen
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           tc_dir = paths.toolchains_dir / tc.name
@@ -111,30 +151,45 @@ jobs:
             MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY \
             READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD \
             CARDREADER_INTERNAL CARDREADER_PHOENIX \
-            USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB \
+            USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS \
             USE_COMPRESS
 
-      - name: IPK-Pakete für OpenATV, OpenPLi 9 und VTi erstellen
+      - name: IPK-Pakete für mbedTLS-OpenSSL und Master erstellen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         run: |
-          BINARY=$(find s4/data/binaries s4/ -type f -name "oscam*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
-          echo "Gefundene Binary: $BINARY"
-          test -n "$BINARY"
           mkdir -p output_ipks
-          for IMAGE in openatv openpli vti; do
-            TPL="ipk-templates/$IMAGE"
-            mkdir -p "$TPL/usr/bin"
-            cp "$BINARY" "$TPL/usr/bin/oscam"
-            chmod 755 "$TPL/usr/bin/oscam"
-            chmod -R 755 "$TPL"
-            WORK="build_$IMAGE"
-            mkdir -p "$WORK"
-            echo "2.0" > "$WORK/debian-binary"
-            tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
-            tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-            (cd "$WORK" && ar r "../output_ipks/oscam-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
+          for VARIANT in mbedtls-openssl default; do
+            BINARY=$(find s4/data/binaries -type f -name "oscam*${VARIANT}*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
+            echo "Gefundene Binary ($VARIANT): $BINARY"
+            test -n "$BINARY"
+            LABEL="mbedtls"
+            if [ "$VARIANT" = "default" ]; then
+              LABEL="master"
+            fi
+            for IMAGE in openatv openpli vti; do
+              TPL="ipk-templates/$IMAGE"
+              mkdir -p "$TPL/usr/bin"
+              cp "$BINARY" "$TPL/usr/bin/oscam"
+              chmod 755 "$TPL/usr/bin/oscam"
+              chmod -R 755 "$TPL"
+              WORK="build_${LABEL}_${IMAGE}"
+              mkdir -p "$WORK"
+              echo "2.0" > "$WORK/debian-binary"
+              tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
+              tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
+              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
+            done
           done
 
-      - name: Alle IPK-Pakete hochladen
+      - name: Commit-Status für nächsten automatischen Lauf merken
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        run: |
+          if [ -n "${{ steps.check_commits.outputs.state }}" ]; then
+            echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
+          fi
+
+      - name: Alle 6 IPK-Pakete hochladen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         uses: actions/upload-artifact@v5
         with:
           name: oscam-vuplus4k-ipks
