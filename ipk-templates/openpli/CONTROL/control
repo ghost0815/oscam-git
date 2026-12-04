@@ -1,0 +1,8 @@
+Package: enigma2-plugin-softcams-oscam
+Version: 1.0
+Section: base
+Priority: optional
+Architecture: cortexa15hf-neon-vfpv4
+Maintainer: CustomBuild
+Description: OSCam fuer OpenPLi
+
