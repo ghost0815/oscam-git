@@ -19,7 +19,10 @@ jobs:
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
-          git clone "https://streamboard.info" s4
+          PROTO="https"
+          HOST="git.streamboard.info"
+          REPO="common/simplebuild4.git"
+          git clone "${PROTO}://${HOST}/${REPO}" s4
 
       - name: Toolchain, Libraries & Commit-Status aus Cache laden
         uses: actions/cache@v5
@@ -52,6 +55,7 @@ jobs:
           repo_file = Path(paths.repos_config)
           def_data = yaml.safe_load(repo_file.read_text(encoding="utf-8"))
           repo_url = "https://" + "git.streamboard.tv/common/oscam.git"
+          def_url = "https://" + "git.streamboard.info/common/oscam.git"
           entry = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
 
           if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
@@ -76,7 +80,9 @@ jobs:
               except Exception:
                   return "error"
 
-          state_str = f"mbedtls={get_sha(repo_url, \"mbedtls-openssl\")};default={get_sha(\"https://streamboard.info\", \"HEAD\")}"
+          m_sha = get_sha(repo_url, "mbedtls-openssl")
+          d_sha = get_sha(def_url, "HEAD")
+          state_str = f"mbedtls={m_sha};default={d_sha}"
           last_file = Path("data/last_commits.txt")
           last_str = last_file.read_text(encoding="utf-8").strip() if last_file.exists() else ""
           changed = "true" if state_str != last_str else "false"
@@ -122,8 +128,9 @@ jobs:
           for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
               if recipe and not (recipe.get("pc_file") and list(tc_dir.rglob(recipe["pc_file"]))):
-                  ok = build_library(lib_name=recipe["name"], version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
-                  assert ok, f"Fehler bei {recipe[\"name\"]}"
+                  lname = recipe["name"]
+                  ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
+                  assert ok, f"Fehler bei {lname}"
           '
           ./s4 targets
           ./s4 build arm_v7 HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS
