@@ -53,13 +53,9 @@ jobs:
           paths.ensure_dirs()
 
           def_text = Path(paths.repos_config).read_text(encoding="utf-8")
-          print("--- Struktur von defaults/repos.yaml ---")
-          print("\n".join(def_text.splitlines()[:25]))
-
           def_data = yaml.safe_load(def_text)
           repo_url = "https://" + "git.streamboard.tv/common/oscam.git"
 
-          # Exakt das Format übernehmen, das defaults/repos.yaml nutzt (dict oder list)
           local_dst = Path("data/repos.local.yaml")
           if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
               custom = {"repos": {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}}
@@ -71,7 +67,6 @@ jobs:
           local_dst.write_text(yaml.safe_dump(custom), encoding="utf-8")
           print("Geschriebene data/repos.local.yaml:\n" + local_dst.read_text(encoding="utf-8"))
 
-          # Remote-Commits abfragen
           def_url = "https://" + "git.streamboard.info/common/oscam.git"
           try:
               out_m = subprocess.check_output(["git", "ls-remote", repo_url, "mbedtls-openssl"], text=True).strip()
@@ -215,3 +210,8 @@ jobs:
           fi
 
       - name: Alle 6 IPK-Pakete hochladen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: oscam-vuplus4k-ipks
+          path: output_ipks/*.ipk
