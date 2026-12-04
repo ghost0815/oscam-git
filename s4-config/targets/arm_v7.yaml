@@ -1,7 +1,9 @@
 name: arm_v7
-description: "Enigma2 ARMv7 (OpenATV, OpenPLi, VTi)"
+description: "Vu+ 4K ARMv7a (OpenATV, OpenPLi 9, VTi)"
 sources:
   - name: default
     update_before_build: true
 toolchains:
-  - name: armv7_universal
+  - name: vuplus4k_armv7a
+    use_compress: "1"
+    compress_level: "--lzma"
