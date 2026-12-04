@@ -30,9 +30,9 @@ jobs:
             s4/data/toolchains
             s4/data/toolchains.local.yaml
             s4/data/downloads
-          key: s4-vuplus4k-armv7a-mbedtls-v2
+          key: s4-vuplus4k-armv7a-openssl-v3
 
-      - name: Toolchain & Libraries einrichten & OSCam bauen
+      - name: Toolchain & Libraries (OpenSSL, libdvbcsa, libusb) einrichten & OSCam bauen
         run: |
           mkdir -p s4/data/targets s4/data/bin
           cp -v s4-config/targets/*.yaml s4/data/targets/
@@ -60,6 +60,7 @@ jobs:
           tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
           print("Gewählte Toolchain:", tc.name)
 
+          # 1. Toolchain installieren (falls nicht aus Cache geladen)
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
@@ -71,11 +72,12 @@ jobs:
               else:
                   installer(tc, paths, reg, print)
 
+          # 2. Benötigte Libraries (OpenSSL, libdvbcsa, libusb) ins Sysroot bauen
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           tc_dir = paths.toolchains_dir / tc.name
 
-          for wanted in ("libdvbcsa", "libusb"):
+          for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
               if not recipe:
                   print(f"Warnung: Kein Rezept für {wanted} gefunden")
@@ -109,7 +111,7 @@ jobs:
             MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY \
             READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD \
             CARDREADER_INTERNAL CARDREADER_PHOENIX \
-            USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS \
+            USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB \
             USE_COMPRESS
 
       - name: IPK-Pakete für OpenATV, OpenPLi 9 und VTi erstellen
