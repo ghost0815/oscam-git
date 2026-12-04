@@ -52,7 +52,14 @@ jobs:
           load_repos(paths.repos_config)
 
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
-          all_tcs = list(reg.toolchains) if isinstance(getattr(reg, "toolchains", None), list) else (reg.all() if hasattr(reg, "all") else list(reg))
+          if hasattr(reg, "load"):
+              reg.load()
+          all_tcs = list(reg.toolchains) if getattr(reg, "toolchains", None) else []
+          if not all_tcs and hasattr(ToolchainRegistry, "load"):
+              reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
+              all_tcs = list(reg.toolchains)
+
+          print("Anzahl geladener Toolchains:", len(all_tcs))
           tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
           print("Gewählte Toolchain:", tc.name)
 
