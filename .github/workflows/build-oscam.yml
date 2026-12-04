@@ -1,55 +1,61 @@
-name: Build OSCam IPK with SimpleBuild 4
+name: Build OSCam IPKs (OpenATV, OpenPLi, VTi)
 
 on:
-  workflow_dispatch: # Manueller Start über GitHub UI
-  schedule:
-    - cron: '0 4 * * 1' # Optional: Jeden Montag um 04:00 Uhr UTC
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Eigenes Repository auschecken
+      - name: Repository auschecken
         uses: actions/checkout@v4
 
-      - name: System-Abhängigkeiten installieren
+      - name: Abhängigkeiten installieren
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 python3-pip git make gcc g++ cmake upx-ucl
+          sudo apt-get install -y python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
           git clone https://git.streamboard.tv/common/simplebuild4.git s4
 
-      - name: Eigenes Target einspielen & Binary bauen
+      - name: Target einspielen & Binary bauen
         run: |
           mkdir -p s4/data/targets
-          cp s4-config/targets/*.yaml s4/data/targets/
+          if [ -d "s4-config/targets" ] && [ -n "$(ls -A s4-config/targets/*.yaml 2>/dev/null)" ]; then
+            cp s4-config/targets/*.yaml s4/data/targets/
+          else
+            echo "Keine eigene YAML gefunden – nutze Standard-Target"
+          fi
           cd s4
-          # Baut das Target im CLI-Modus (Name entspricht dem YAML-Dateinamen ohne .yaml)
+          ./s4 targets
           ./s4 build arm_v7
 
-      - name: IPK-Paket schnüren
+      - name: IPK-Pakete für OpenATV, OpenPLi und VTi erstellen
         run: |
-          # Gebaute OSCam-Binary in die IPK-Struktur kopieren
-          BINARY=$(find s4/ -type f -name "oscam*" -executable | head -n 1)
-          cp "$BINARY" ipk-template/usr/bin/oscam
-          chmod 755 ipk-template/usr/bin/oscam
-          chmod 755 ipk-template/CONTROL/*
+          BINARY=$(find s4/ -type f -name "oscam*" -executable ! -name "*.sh" ! -name "*.py" | head -n 1)
+          echo "Gefundene Binary: $BINARY"
+          mkdir -p output_ipks
 
-          # IPK-Baustruktur erstellen
-          mkdir -p build_ipk
-          echo "2.0" > build_ipk/debian-binary
-          tar --numeric-owner --group=0 --owner=0 -czf build_ipk/control.tar.gz -C ipk-template/CONTROL .
-          tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf build_ipk/data.tar.gz -C ipk-template .
+          for IMAGE in openatv openpli vti; do
+            TPL="ipk-templates/$IMAGE"
+            mkdir -p "$TPL/usr/bin"
+            cp "$BINARY" "$TPL/usr/bin/oscam"
+            chmod 755 "$TPL/usr/bin/oscam"
+            chmod -R 755 "$TPL"
 
-          # Finales IPK-Archiv packen (ar-Format)
-          cd build_ipk
-          ar r ../oscam-custom.ipk debian-binary control.tar.gz data.tar.gz
+            WORK="build_$IMAGE"
+            mkdir -p "$WORK"
+            echo "2.0" > "$WORK/debian-binary"
+            tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
+            tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
 
-      - name: IPK als Download-Artefakt bereitstellen
+            (cd "$WORK" && ar r "../output_ipks/oscam-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
+          done
+
+      - name: Alle IPK-Pakete hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: oscam-ipk
-          path: oscam-custom.ipk
+          name: oscam-enigma2-ipks
+          path: output_ipks/*.ipk
