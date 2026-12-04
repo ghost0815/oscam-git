@@ -1,2 +1,7 @@
 name: arm_v7
-toolchain: arm_v7
+description: "Enigma2 ARMv7 (OpenATV, OpenPLi, VTi)"
+sources:
+  - oscam
+toolchains:
+  - armv7_universal
+
