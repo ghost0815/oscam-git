@@ -59,7 +59,6 @@ jobs:
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
 
-          print("Anzahl geladener Toolchains:", len(all_tcs))
           tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
           print("Gewählte Toolchain:", tc.name)
 
@@ -76,8 +75,10 @@ jobs:
                   installer(tc, paths, reg, print)
 
           # 2. Benötigte Libraries (mbedTLS, libdvbcsa, libusb) ins Sysroot bauen
-          libs_data = yaml.safe_load(paths.libraries_defaults.read_text(encoding="utf-8")).get("libraries", [])
+          libs_yaml = paths.root / "defaults" / "libraries.yaml"
+          libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           lib_funcs = [getattr(lb, f) for f in dir(lb) if not f.startswith("_") and "install" in f and callable(getattr(lb, f))]
+          print("Library-Funktionen:", [(f.__name__, str(inspect.signature(f))) for f in lib_funcs])
           fn = lib_funcs[0]
           pnames = list(inspect.signature(fn).parameters.keys())
           installed_libs = getattr(tc, "libraries", {}) or {}
