@@ -8,7 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
@@ -20,10 +19,7 @@ jobs:
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
-          PROTO="https"
-          HOST="git.streamboard.info"
-          REPO="common/simplebuild4.git"
-          git clone "${PROTO}://${HOST}/${REPO}" s4
+          git clone "https://streamboard.info" s4
 
       - name: Toolchain, Libraries & Commit-Status aus Cache laden
         uses: actions/cache@v5
@@ -53,54 +49,39 @@ jobs:
           paths = Paths.detect()
           paths.ensure_dirs()
           load_repos(paths.repos_config)
-
           repo_file = Path(paths.repos_config)
-          def_text = repo_file.read_text(encoding="utf-8")
-          def_data = yaml.safe_load(def_text)
+          def_data = yaml.safe_load(repo_file.read_text(encoding="utf-8"))
           repo_url = "https://" + "git.streamboard.tv/common/oscam.git"
+          entry = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
 
           if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
-              def_data["repos"]["mbedtls-openssl"] = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
-              custom = {"repos": {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}}
+              def_data["repos"]["mbedtls-openssl"] = entry
+              custom = {"repos": {"mbedtls-openssl": entry}}
           elif isinstance(def_data, dict) and isinstance(def_data.get("repos"), list):
               if not any(isinstance(r, dict) and r.get("name") == "mbedtls-openssl" for r in def_data["repos"]):
-                  def_data["repos"].append({"name": "mbedtls-openssl", "url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"})
-              custom = {"repos": [{"name": "mbedtls-openssl", "url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}]}
+                  def_data["repos"].append({"name": "mbedtls-openssl", **entry})
+              custom = {"repos": [{"name": "mbedtls-openssl", **entry}]}
           else:
               def_data = def_data or {}
-              def_data["mbedtls-openssl"] = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
-              custom = {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}
+              def_data["mbedtls-openssl"] = entry
+              custom = {"mbedtls-openssl": entry}
 
           repo_file.write_text(yaml.safe_dump(def_data), encoding="utf-8")
           Path("data/repos.local.yaml").write_text(yaml.safe_dump(custom), encoding="utf-8")
 
-          def_url = "https://" + "git.streamboard.info/common/oscam.git"
-          try:
-              out_m = subprocess.check_output(["git", "ls-remote", repo_url, "mbedtls-openssl"], text=True).strip()
-              m_sha = out_m.split()[0] if out_m else "unknown"
-          except Exception as e:
-              print("Warnung mbedtls ls-remote:", e)
-              m_sha = "error"
+          def get_sha(u, b):
+              try:
+                  o = subprocess.check_output(["git", "ls-remote", u, b], text=True).strip()
+                  return o.split()[0] if o else "unknown"
+              except Exception:
+                  return "error"
 
-          try:
-              out_d = subprocess.check_output(["git", "ls-remote", def_url, "HEAD"], text=True).strip()
-              d_sha = out_d.split()[0] if out_d else "unknown"
-          except Exception as e:
-              print("Warnung default ls-remote:", e)
-              d_sha = "error"
-
-          state_str = f"mbedtls={m_sha};default={d_sha}"
-          print("Aktuelle Remote-Commits:", state_str)
-
+          state_str = f"mbedtls={get_sha(repo_url, \"mbedtls-openssl\")};default={get_sha(\"https://streamboard.info\", \"HEAD\")}"
           last_file = Path("data/last_commits.txt")
           last_str = last_file.read_text(encoding="utf-8").strip() if last_file.exists() else ""
-          print("Letzter gebauter Stand:", last_str)
-
-          changed = (state_str != last_str)
-          flag_str = "true" if changed else "false"
+          changed = "true" if state_str != last_str else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"changed={flag_str}\n")
-              f.write(f"state={state_str}\n")
+              f.write(f"changed={changed}\nstate={state_str}\n")
           '
 
       - name: Toolchain & Libraries einrichten & beide OSCam-Branches bauen
@@ -120,67 +101,32 @@ jobs:
           paths.ensure_dirs()
           load_repos(paths.repos_config)
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
-          if hasattr(reg, "load"):
-              reg.load()
+          if hasattr(reg, "load"): reg.load()
           all_tcs = list(reg.toolchains) if getattr(reg, "toolchains", None) else []
           if not all_tcs and hasattr(ToolchainRegistry, "load"):
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
 
-          tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
-          print("Gewählte Toolchain:", tc.name)
-
+          tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), all_tcs[0])
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
               params = list(inspect.signature(installer).parameters.keys())
-              if len(params) == 2:
-                  installer(tc, paths)
-              elif len(params) == 3:
-                  installer(tc, paths, print)
-              else:
-                  installer(tc, paths, reg, print)
+              if len(params) == 2: installer(tc, paths)
+              elif len(params) == 3: installer(tc, paths, print)
+              else: installer(tc, paths, reg, print)
 
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           tc_dir = paths.toolchains_dir / tc.name
-
           for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
-              if not recipe:
-                  print(f"Warnung: Kein Rezept für {wanted} gefunden")
-                  continue
-              lname = recipe["name"]
-              variant = recipe["variants"][0]
-              pc_file = recipe.get("pc_file", "")
-              already_built = bool(pc_file and list(tc_dir.rglob(pc_file)))
-              if not already_built:
-                  print(f"Baue Library: {lname} ({variant})")
-                  ok = build_library(
-                      lib_name=lname,
-                      version=variant,
-                      toolchain_dir=tc_dir,
-                      toolchain_prefix=tc.prefix,
-                      toolchain_sysroot=tc.sysroot,
-                      toolchain_cflags=getattr(tc, "cflags", ""),
-                      toolchain_ldflags=getattr(tc, "ldflags", ""),
-                      libraries_yaml=libs_yaml,
-                      downloads_dir=paths.downloads_dir,
-                      logs_dir=paths.logs_dir,
-                      log=print,
-                  )
-                  assert ok, f"Fehler beim Bauen von {lname}"
-              else:
-                  print(f"Library bereits im Sysroot vorhanden: {lname}")
+              if recipe and not (recipe.get("pc_file") and list(tc_dir.rglob(recipe["pc_file"]))):
+                  ok = build_library(lib_name=recipe["name"], version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
+                  assert ok, f"Fehler bei {recipe[\"name\"]}"
           '
           ./s4 targets
-          ./s4 build arm_v7 \
-            HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW \
-            MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY \
-            READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD \
-            CARDREADER_INTERNAL CARDREADER_PHOENIX \
-            USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS \
-            USE_COMPRESS
+          ./s4 build arm_v7 HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS
 
       - name: IPK-Pakete für mbedTLS-OpenSSL und Master erstellen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
@@ -188,17 +134,13 @@ jobs:
           mkdir -p output_ipks
           for VARIANT in mbedtls-openssl default; do
             BINARY=$(find s4/data/binaries -type f -name "oscam*${VARIANT}*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
-            echo "Gefundene Binary ($VARIANT): $BINARY"
             test -n "$BINARY"
             LABEL="mbedtls"
-            if [ "$VARIANT" = "default" ]; then
-              LABEL="master"
-            fi
+            [ "$VARIANT" = "default" ] && LABEL="master"
             for IMAGE in openatv openpli vti; do
               TPL="ipk-templates/$IMAGE"
               mkdir -p "$TPL/usr/bin"
               cp "$BINARY" "$TPL/usr/bin/oscam"
-              chmod 755 "$TPL/usr/bin/oscam"
               chmod -R 755 "$TPL"
               WORK="build_${LABEL}_${IMAGE}"
               mkdir -p "$WORK"
@@ -209,4 +151,14 @@ jobs:
             done
           done
 
-      - name: Commit-Status für nächsten automatischen Lauf merken
+      - name: Commit-Status merken
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        run: |
+          [ -n "${{ steps.check_commits.outputs.state }}" ] && echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
+
+      - name: Alle 6 IPK-Pakete hochladen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: oscam-vuplus4k-ipks
+          path: output_ipks/*.ipk
