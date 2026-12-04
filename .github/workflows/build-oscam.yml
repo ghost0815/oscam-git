@@ -23,11 +23,6 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: Target-Schema prüfen
-        run: |
-          head -n 120 s4/core/target.py
-          cat s4-config/targets/arm_v7.yaml
-
       - name: Toolchain & Libraries aus Cache laden
         uses: actions/cache@v5
         with:
@@ -37,7 +32,7 @@ jobs:
             s4/data/downloads
           key: s4-vuplus4k-armv7a-mbedtls-v2
 
-      - name: Toolchain & Libraries (libdvbcsa, libusb) einrichten & OSCam bauen
+      - name: Toolchain & Libraries einrichten & OSCam bauen
         run: |
           mkdir -p s4/data/targets s4/data/bin
           cp -v s4-config/targets/*.yaml s4/data/targets/
