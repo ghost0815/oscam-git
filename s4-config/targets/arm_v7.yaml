@@ -1,6 +1,8 @@
 name: arm_v7
 description: "Vu+ 4K ARMv7a (OpenATV, OpenPLi 9, VTi)"
 sources:
+  - name: mbedtls-openssl
+    update_before_build: true
   - name: default
     update_before_build: true
 toolchains:
