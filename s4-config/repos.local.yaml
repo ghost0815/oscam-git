@@ -1,5 +1,5 @@
 repos:
   - name: mbedtls-openssl
-    url: https://streamboard.info
+    url: https://git.streamboard.info/common/oscam.git
     branch: mbedtls-openssl
     vcs: git
