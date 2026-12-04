@@ -105,7 +105,7 @@ jobs:
               else:
                   print(f"Library bereits im Sysroot vorhanden: {lname}")
           '
-          grep -rn "mbedtls" core/ defaults/ || true
+          sed -n '1880,1920p' core/builder.py || true
           ./s4 targets
           ./s4 build arm_v7 \
             HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW \
