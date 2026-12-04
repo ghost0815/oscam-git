@@ -1,0 +1,8 @@
+Package: enigma2-plugin-softcams-oscam
+Version: 1.0
+Section: base
+Priority: optional
+Architecture: armv7ahf-vfp-neon
+Maintainer: CustomBuild
+Description: OSCam fuer VTi
+
