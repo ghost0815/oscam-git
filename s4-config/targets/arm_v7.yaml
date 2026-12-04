@@ -5,6 +5,7 @@ sources:
     update_before_build: true
 toolchains:
   - name: vuplus4k_armv7a
-    ssl: "mbedtls"
+    use_mbedtls: "1"
+    use_libcrypto: "0"
     use_compress: "1"
     compress_level: "--lzma"
