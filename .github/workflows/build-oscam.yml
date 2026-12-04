@@ -23,30 +23,38 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: Toolchain & Target über s4-Core einrichten und OSCam bauen
+      - name: Toolchain & Repo einrichten und OSCam bauen
         run: |
+          mkdir -p s4/data/targets
+          cp -v s4-config/targets/*.yaml s4/data/targets/
           cd s4
-          # 1. Zeigt das exakte Target- & Toolchain-Schema im Log zur Sicherheit
-          head -n 80 core/target.py
-          head -n 60 core/toolchain_install.py
-          head -n 60 core/repos_config.py
 
-          # 2. Initialisiert Verzeichnisse, Standard-Repo & installiert die ARMv7-Toolchain automatisch
           python3 -c '
-          import yaml
+          import inspect
           from core.paths import Paths
-          from core.toolchain import load_toolchains
-          from core.toolchain_install import install_toolchain
+          from core.repos_config import load_repos
+          from core.toolchain import ToolchainRegistry
+          import core.toolchain_install as tci
 
           paths = Paths.detect()
           paths.ensure_dirs()
+          load_repos(paths.repos_config)
 
-          # Verfügbare ARMv7-Toolchain aus defaults/toolchains.yaml suchen
-          tcs = load_toolchains(paths.toolchains_defaults, paths.toolchains_local)
-          arm_tc = next((t for t in tcs if "armv7" in t.name and "universal" in t.name), None) or next((t for t in tcs if "armv7" in t.name), tcs[0])
-          print("Gewählte Toolchain:", arm_tc.name, arm_tc.url)
-          install_toolchain(arm_tc, paths.toolchains_dir)
+          # Signaturen zur Sicherheit ausgeben und Toolchain installieren
+          print("install_toolchain sig:", inspect.signature(tci.install_toolchain))
+          reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
+          all_tcs = reg.all() if hasattr(reg, "all") else list(reg.toolchains.values())
+          arm_tc = next((t for t in all_tcs if t.name == "armv7_universal"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
+          print("Installiere Toolchain:", arm_tc.name)
+
+          sig = inspect.signature(tci.install_toolchain)
+          if len(sig.parameters) == 2:
+              tci.install_toolchain(arm_tc, paths)
+          else:
+              tci.install_toolchain(arm_tc, paths, print)
           '
+
+          ./s4 targets
           ./s4 build arm_v7
 
       - name: IPK-Pakete für OpenATV, OpenPLi und VTi erstellen
