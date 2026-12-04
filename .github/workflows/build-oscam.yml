@@ -38,7 +38,6 @@ jobs:
           cp -v s4-config/targets/*.yaml s4/data/targets/
           ln -sf "$(which upx)" s4/data/bin/upx
           cd s4
-
           python3 -c '
           import inspect, yaml
           from core.paths import Paths
@@ -50,7 +49,6 @@ jobs:
           paths = Paths.detect()
           paths.ensure_dirs()
           load_repos(paths.repos_config)
-
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
           if hasattr(reg, "load"):
               reg.load()
@@ -87,7 +85,6 @@ jobs:
               lname = recipe["name"]
               variant = recipe["variants"][0]
               pc_file = recipe.get("pc_file", "")
-              # Prüfen, ob Library schon im Sysroot liegt
               already_built = bool(pc_file and list(tc_dir.rglob(pc_file)))
               if not already_built:
                   print(f"Baue Library: {lname} ({variant})")
@@ -108,7 +105,7 @@ jobs:
               else:
                   print(f"Library bereits im Sysroot vorhanden: {lname}")
           '
-
+          grep -rn "mbedtls" core/ defaults/ || true
           ./s4 targets
           ./s4 build arm_v7 \
             HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW \
@@ -124,20 +121,17 @@ jobs:
           echo "Gefundene Binary: $BINARY"
           test -n "$BINARY"
           mkdir -p output_ipks
-
           for IMAGE in openatv openpli vti; do
             TPL="ipk-templates/$IMAGE"
             mkdir -p "$TPL/usr/bin"
             cp "$BINARY" "$TPL/usr/bin/oscam"
             chmod 755 "$TPL/usr/bin/oscam"
             chmod -R 755 "$TPL"
-
             WORK="build_$IMAGE"
             mkdir -p "$WORK"
             echo "2.0" > "$WORK/debian-binary"
             tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
             tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-
             (cd "$WORK" && ar r "../output_ipks/oscam-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
           done
 
