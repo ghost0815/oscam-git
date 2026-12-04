@@ -1,4 +1,4 @@
-name: Build OSCam IPKs (OpenATV, OpenPLi, VTi)
+name: Build OSCam IPKs (Vu+ 4K - OpenATV, OpenPLi 9, VTi)
 
 on:
   workflow_dispatch:
@@ -23,23 +23,24 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: Toolchain & gebaute Libraries aus Cache laden
+      - name: Toolchain & Libraries aus Cache laden
         uses: actions/cache@v4
         with:
           path: |
             s4/data/toolchains
             s4/data/toolchains.local.yaml
             s4/data/downloads
-          key: s4-armv7-tc-libs-v1
+          key: s4-vuplus4k-armv7a-mbedtls-v1
 
-      - name: Toolchain & Libraries (OpenSSL, libusb, libdvbcsa) einrichten & OSCam bauen
+      - name: Toolchain & Libraries (mbedTLS, libdvbcsa, libusb) einrichten & OSCam bauen
         run: |
-          mkdir -p s4/data/targets
+          mkdir -p s4/data/targets s4/data/bin
           cp -v s4-config/targets/*.yaml s4/data/targets/
+          ln -sf "$(which upx)" s4/data/bin/upx
           cd s4
 
           python3 -c '
-          import inspect
+          import inspect, yaml
           from core.paths import Paths
           from core.repos_config import load_repos
           from core.toolchain import ToolchainRegistry
@@ -52,28 +53,58 @@ jobs:
 
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
           all_tcs = reg.all() if hasattr(reg, "all") else (list(reg.toolchains.values()) if hasattr(reg, "toolchains") else list(reg))
-          arm_tc = next((t for t in all_tcs if t.name == "armv7_universal"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
+          tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
+          print("Gewählte Toolchain:", tc.name)
 
-          # 1. Toolchain installieren (falls noch nicht im Cache)
-          if not getattr(arm_tc, "installed", False):
+          # 1. Toolchain installieren (falls nicht aus Cache geladen)
+          if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
               params = list(inspect.signature(installer).parameters.keys())
               if len(params) == 2:
-                  installer(arm_tc, paths)
+                  installer(tc, paths)
               elif len(params) == 3:
-                  installer(arm_tc, paths, print)
+                  installer(tc, paths, print)
               else:
-                  installer(arm_tc, paths, reg, print)
+                  installer(tc, paths, reg, print)
 
-          # 2. Libraries (OpenSSL, libusb, libdvbcsa) bauen, falls noch nicht im Sysroot
-          print("lib_builder Funktionen:", [f for f in dir(lb) if not f.startswith("_")])
+          # 2. Benötigte Libraries (mbedTLS, libdvbcsa, libusb) ins Sysroot bauen
+          libs_data = yaml.safe_load(paths.libraries_defaults.read_text(encoding="utf-8")).get("libraries", [])
+          lib_funcs = [getattr(lb, f) for f in dir(lb) if not f.startswith("_") and "install" in f and callable(getattr(lb, f))]
+          fn = lib_funcs[0]
+          pnames = list(inspect.signature(fn).parameters.keys())
+          installed_libs = getattr(tc, "libraries", {}) or {}
+
+          for wanted in ("mbedtls", "libdvbcsa", "libusb"):
+              recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
+              if not recipe:
+                  print(f"Warnung: Kein Rezept für {wanted} gefunden")
+                  continue
+              lname = recipe["name"]
+              variant = recipe["variants"][0]
+              if lname not in installed_libs:
+                  print(f"Baue Library: {lname} ({variant})")
+                  args_map = {
+                      "tc": tc, "toolchain": tc,
+                      "lib_name": lname, "name": lname, "library": lname,
+                      "variant": variant, "version": variant,
+                      "paths": paths, "registry": reg, "reg": reg,
+                      "log": print, "on_log": print
+                  }
+                  call_args = [args_map[p] for p in pnames if p in args_map]
+                  fn(*call_args)
           '
 
           ./s4 targets
-          ./s4 build arm_v7
+          ./s4 build arm_v7 \
+            HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW \
+            MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY \
+            READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD \
+            CARDREADER_INTERNAL CARDREADER_PHOENIX \
+            USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS \
+            USE_COMPRESS
 
-      - name: IPK-Pakete für OpenATV, OpenPLi und VTi erstellen
+      - name: IPK-Pakete für OpenATV, OpenPLi 9 und VTi erstellen
         run: |
           BINARY=$(find s4/data/binaries s4/ -type f -name "oscam*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
           echo "Gefundene Binary: $BINARY"
@@ -99,5 +130,5 @@ jobs:
       - name: Alle IPK-Pakete hochladen
         uses: actions/upload-artifact@v5
         with:
-          name: oscam-enigma2-ipks
+          name: oscam-vuplus4k-ipks
           path: output_ipks/*.ipk
