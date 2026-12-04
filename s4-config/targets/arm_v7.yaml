@@ -5,7 +5,11 @@ sources:
     update_before_build: true
 toolchains:
   - name: vuplus4k_armv7a
-    use_mbedtls: "1"
-    use_libcrypto: "0"
-    use_compress: "1"
-    compress_level: "--lzma"
+build:
+  builder: cmake
+  use_flags:
+    - USE_MBEDTLS=1
+    - USE_LIBUSB=1
+    - USE_LIBDVBCSA=1
+    - USE_COMPRESS=1
+  compress_level: "--lzma"
