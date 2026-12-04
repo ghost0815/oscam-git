@@ -48,24 +48,33 @@ jobs:
           import os, subprocess, yaml
           from pathlib import Path
           from core.paths import Paths
+          from core.repos_config import load_repos
 
           paths = Paths.detect()
           paths.ensure_dirs()
+          load_repos(paths.repos_config)
 
-          def_text = Path(paths.repos_config).read_text(encoding="utf-8")
+          repo_file = Path(paths.repos_config)
+          def_text = repo_file.read_text(encoding="utf-8")
           def_data = yaml.safe_load(def_text)
           repo_url = "https://" + "git.streamboard.tv/common/oscam.git"
 
-          local_dst = Path("data/repos.local.yaml")
+          # mbedtls-openssl direkt in paths.repos_config und data/repos.local.yaml eintragen
           if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
+              def_data["repos"]["mbedtls-openssl"] = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
               custom = {"repos": {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}}
           elif isinstance(def_data, dict) and isinstance(def_data.get("repos"), list):
+              if not any(isinstance(r, dict) and r.get("name") == "mbedtls-openssl" for r in def_data["repos"]):
+                  def_data["repos"].append({"name": "mbedtls-openssl", "url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"})
               custom = {"repos": [{"name": "mbedtls-openssl", "url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}]}
           else:
+              def_data = def_data or {}
+              def_data["mbedtls-openssl"] = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
               custom = {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}
 
-          local_dst.write_text(yaml.safe_dump(custom), encoding="utf-8")
-          print("Geschriebene data/repos.local.yaml:\n" + local_dst.read_text(encoding="utf-8"))
+          repo_file.write_text(yaml.safe_dump(def_data), encoding="utf-8")
+          Path("data/repos.local.yaml").write_text(yaml.safe_dump(custom), encoding="utf-8")
+          print("Aktive repos.yaml:\n" + repo_file.read_text(encoding="utf-8"))
 
           def_url = "https://" + "git.streamboard.info/common/oscam.git"
           try:
@@ -198,20 +207,3 @@ jobs:
               echo "2.0" > "$WORK/debian-binary"
               tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
-            done
-          done
-
-      - name: Commit-Status für nächsten automatischen Lauf merken
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: |
-          if [ -n "${{ steps.check_commits.outputs.state }}" ]; then
-            echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
-          fi
-
-      - name: Alle 6 IPK-Pakete hochladen
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v5
-        with:
-          name: oscam-vuplus4k-ipks
-          path: output_ipks/*.ipk
