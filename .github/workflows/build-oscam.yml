@@ -74,69 +74,8 @@ jobs:
               else:
                   installer(tc, paths, reg, print)
 
-          # 2. Benötigte Libraries (mbedTLS, libdvbcsa, libusb) ins Sysroot bauen
-          libs_yaml = paths.root / "defaults" / "libraries.yaml"
-          libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
-          lib_funcs = [getattr(lb, f) for f in dir(lb) if not f.startswith("_") and "install" in f and callable(getattr(lb, f))]
-          print("Library-Funktionen:", [(f.__name__, str(inspect.signature(f))) for f in lib_funcs])
-          fn = lib_funcs[0]
-          pnames = list(inspect.signature(fn).parameters.keys())
-          installed_libs = getattr(tc, "libraries", {}) or {}
-
-          for wanted in ("mbedtls", "libdvbcsa", "libusb"):
-              recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
-              if not recipe:
-                  print(f"Warnung: Kein Rezept für {wanted} gefunden")
-                  continue
-              lname = recipe["name"]
-              variant = recipe["variants"][0]
-              if lname not in installed_libs:
-                  print(f"Baue Library: {lname} ({variant})")
-                  args_map = {
-                      "tc": tc, "toolchain": tc,
-                      "lib_name": lname, "name": lname, "library": lname,
-                      "variant": variant, "version": variant,
-                      "paths": paths, "registry": reg, "reg": reg,
-                      "log": print, "on_log": print
-                  }
-                  call_args = [args_map[p] for p in pnames if p in args_map]
-                  fn(*call_args)
+          # 2. Alle Callables in core.lib_builder anzeigen & Libraries bauen
+          all_lb = [getattr(lb, f) for f in dir(lb) if not f.startswith("_") and callable(getattr(lb, f)) and getattr(getattr(lb, f), "__module__", "") == "core.lib_builder"]
+          print("lib_builder Callables:", [(f.__name__, str(inspect.signature(f))) for f in all_lb])
+          print(paths.root.joinpath("core/lib_builder.py").read_text(encoding="utf-8")[:2500])
           '
-
-          ./s4 targets
-          ./s4 build arm_v7 \
-            HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW \
-            MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY \
-            READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD \
-            CARDREADER_INTERNAL CARDREADER_PHOENIX \
-            USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS \
-            USE_COMPRESS
-
-      - name: IPK-Pakete für OpenATV, OpenPLi 9 und VTi erstellen
-        run: |
-          BINARY=$(find s4/data/binaries s4/ -type f -name "oscam*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
-          echo "Gefundene Binary: $BINARY"
-          test -n "$BINARY"
-          mkdir -p output_ipks
-
-          for IMAGE in openatv openpli vti; do
-            TPL="ipk-templates/$IMAGE"
-            mkdir -p "$TPL/usr/bin"
-            cp "$BINARY" "$TPL/usr/bin/oscam"
-            chmod 755 "$TPL/usr/bin/oscam"
-            chmod -R 755 "$TPL"
-
-            WORK="build_$IMAGE"
-            mkdir -p "$WORK"
-            echo "2.0" > "$WORK/debian-binary"
-            tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
-            tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-
-            (cd "$WORK" && ar r "../output_ipks/oscam-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
-          done
-
-      - name: Alle IPK-Pakete hochladen
-        uses: actions/upload-artifact@v5
-        with:
-          name: oscam-vuplus4k-ipks
-          path: output_ipks/*.ipk
