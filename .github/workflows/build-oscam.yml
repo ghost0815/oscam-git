@@ -24,7 +24,7 @@ jobs:
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
       - name: Toolchain & Libraries aus Cache laden
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             s4/data/toolchains
@@ -52,7 +52,7 @@ jobs:
           load_repos(paths.repos_config)
 
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
-          all_tcs = reg.all() if hasattr(reg, "all") else (list(reg.toolchains.values()) if hasattr(reg, "toolchains") else list(reg))
+          all_tcs = list(reg.toolchains) if isinstance(getattr(reg, "toolchains", None), list) else (reg.all() if hasattr(reg, "all") else list(reg))
           tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
           print("Gewählte Toolchain:", tc.name)
 
