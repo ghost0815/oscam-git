@@ -52,38 +52,41 @@ jobs:
           paths = Paths.detect()
           paths.ensure_dirs()
 
-          local_src = Path("../s4-config/repos.local.yaml")
+          def_text = Path(paths.repos_config).read_text(encoding="utf-8")
+          print("--- Struktur von defaults/repos.yaml ---")
+          print("\n".join(def_text.splitlines()[:25]))
+
+          def_data = yaml.safe_load(def_text)
+          repo_url = "https://" + "git.streamboard.tv/common/oscam.git"
+
+          # Exakt das Format übernehmen, das defaults/repos.yaml nutzt (dict oder list)
           local_dst = Path("data/repos.local.yaml")
-          if local_src.exists():
-              local_dst.write_text(local_src.read_text(encoding="utf-8"), encoding="utf-8")
-              print("s4-config/repos.local.yaml übernommen")
+          if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
+              custom = {"repos": {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}}
+          elif isinstance(def_data, dict) and isinstance(def_data.get("repos"), list):
+              custom = {"repos": [{"name": "mbedtls-openssl", "url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}]}
+          else:
+              custom = {"mbedtls-openssl": {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}}
 
-          all_repos = []
-          for p in (paths.repos_config, local_dst):
-              if p and Path(p).exists():
-                  ld = yaml.safe_load(Path(p).read_text(encoding="utf-8"))
-                  lr = ld.get("repos", ld) if isinstance(ld, dict) else ld
-                  if isinstance(lr, list):
-                      all_repos.extend(lr)
+          local_dst.write_text(yaml.safe_dump(custom), encoding="utf-8")
+          print("Geschriebene data/repos.local.yaml:\n" + local_dst.read_text(encoding="utf-8"))
 
-          current = {}
-          for r in all_repos:
-              if not isinstance(r, dict):
-                  continue
-              name = r.get("name")
-              if name in ("mbedtls-openssl", "default"):
-                  url = r.get("url")
-                  branch = r.get("branch", "HEAD")
-                  try:
-                      out = subprocess.check_output(["git", "ls-remote", url, branch], text=True, stderr=subprocess.DEVNULL).strip()
-                      sha = out.split()[0] if out else "unknown"
-                  except Exception as e:
-                      print(f"Warnung ls-remote für {name} ({url}): {e}")
-                      sha = "error"
-                  current[name] = sha
+          # Remote-Commits abfragen
+          def_url = "https://" + "git.streamboard.info/common/oscam.git"
+          try:
+              out_m = subprocess.check_output(["git", "ls-remote", repo_url, "mbedtls-openssl"], text=True).strip()
+              m_sha = out_m.split()[0] if out_m else "unknown"
+          except Exception as e:
+              print("Warnung mbedtls ls-remote:", e)
+              m_sha = "error"
 
-          m_sha = current.get("mbedtls-openssl", "")
-          d_sha = current.get("default", "")
+          try:
+              out_d = subprocess.check_output(["git", "ls-remote", def_url, "HEAD"], text=True).strip()
+              d_sha = out_d.split()[0] if out_d else "unknown"
+          except Exception as e:
+              print("Warnung default ls-remote:", e)
+              d_sha = "error"
+
           state_str = f"mbedtls={m_sha};default={d_sha}"
           print("Aktuelle Remote-Commits:", state_str)
 
@@ -212,8 +215,3 @@ jobs:
           fi
 
       - name: Alle 6 IPK-Pakete hochladen
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v5
-        with:
-          name: oscam-vuplus4k-ipks
-          path: output_ipks/*.ipk
