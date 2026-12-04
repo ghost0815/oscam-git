@@ -1,7 +1,7 @@
 name: arm_v7
 description: "Enigma2 ARMv7 (OpenATV, OpenPLi, VTi)"
 sources:
-  - oscam
+  - name: default
+    update_before_build: true
 toolchains:
-  - armv7_universal
-
+  - name: armv7_universal
