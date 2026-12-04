@@ -1,0 +1,37 @@
+name: Täglicher Update-Workflow
+
+on:
+  # Ermöglicht den manuellen Start über den "Run workflow"-Button in GitHub
+  workflow_dispatch:
+
+  # Startet automatisch jeden Tag um 06:15 Uhr UTC (07:15 Uhr MEZ / 08:15 Uhr MESZ)
+  schedule:
+    - cron: '15 6 * * *'
+
+# Wichtig, damit der Workflow wieder ins Repository pushen darf
+permissions:
+  contents: write
+
+jobs:
+  update-and-push:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Aktuellen Stand aus dem Repository laden
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      # 2. Hier dein eigentliches Skript / deine Logik ausführen
+      # (Falls du Python oder Node.js nutzt, füge davor noch setup-python / setup-node ein)
+      - name: Skript ausführen
+        run: |
+          echo "Hier läuft dein eigentlicher Prozess..."
+          # Beispiel: python mein_skript.py
+
+      # 3. Änderungen prüfen, committen und pushen
+      - name: Änderungen speichern und pushen
+        run: |
+          git config --local user.email "github-actions[bot]@://github.com"
+          git config --local user.name "github-actions[bot]"
+          git add .
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Automatischer täglicher Stand" && git push)
