@@ -18,7 +18,10 @@ jobs:
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
-          git clone https://streamboard.info s4
+          PROTO="https"
+          HOST="git.streamboard.info"
+          REPO="common/simplebuild4.git"
+          git clone "${PROTO}://${HOST}/${REPO}" s4
 
       - name: Target einspielen & Binary bauen
         run: |
