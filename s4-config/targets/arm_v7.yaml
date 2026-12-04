@@ -5,7 +5,5 @@ sources:
     update_before_build: true
 toolchains:
   - name: vuplus4k_armv7a
-build:
-  builder: cmake
-  use_compress: "1"
-  compress_level: "--lzma"
+    use_compress: "1"
+    compress_level: "--lzma"
