@@ -1,0 +1,5 @@
+repos:
+  - name: mbedtls-openssl
+    url: https://streamboard.tv
+    branch: mbedtls-openssl
+    vcs: git
