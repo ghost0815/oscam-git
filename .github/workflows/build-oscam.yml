@@ -23,39 +23,13 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: Target einspielen & Binary bauen
+      - name: s4 CLI-Parameter prüfen & Binary bauen
         run: |
           mkdir -p s4/data/targets
           cp -v s4-config/targets/*.yaml s4/data/targets/
           cd s4
-          ./s4 --help || true
-          ./s4 targets
-          ./s4 build arm_v7
-
-      - name: IPK-Pakete für OpenATV, OpenPLi und VTi erstellen
-        run: |
-          BINARY=$(find s4/ -type f -name "oscam*" -executable ! -name "*.sh" ! -name "*.py" | head -n 1)
-          echo "Gefundene Binary: $BINARY"
-          mkdir -p output_ipks
-
-          for IMAGE in openatv openpli vti; do
-            TPL="ipk-templates/$IMAGE"
-            mkdir -p "$TPL/usr/bin"
-            cp "$BINARY" "$TPL/usr/bin/oscam"
-            chmod 755 "$TPL/usr/bin/oscam"
-            chmod -R 755 "$TPL"
-
-            WORK="build_$IMAGE"
-            mkdir -p "$WORK"
-            echo "2.0" > "$WORK/debian-binary"
-            tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
-            tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-
-            (cd "$WORK" && ar r "../output_ipks/oscam-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
-          done
-
-      - name: Alle IPK-Pakete hochladen
-        uses: actions/upload-artifact@v5
-        with:
-          name: oscam-enigma2-ipks
-          path: output_ipks/*.ipk
+          # Liest die erlaubten CLI-Parameter direkt aus dem s4-Skript aus, ohne die UI zu öffnen
+          grep -rn "argparse\|sys.argv\|build\|target\|toolchain" . --include="*.py" -E | head -n 40 || true
+          cat s4 | head -n 60 || true
+          # Startet den Build mit Timeout, damit nichts hängen bleibt
+          timeout 600s ./s4 build arm_v7
