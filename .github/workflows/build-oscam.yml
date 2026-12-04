@@ -23,9 +23,9 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: s4 mbedTLS-Konfiguration anzeigen
+      - name: Target-Schema prüfen
         run: |
-          sed -n '1880,1925p' s4/core/builder.py
+          head -n 120 s4/core/target.py
           cat s4-config/targets/arm_v7.yaml
 
       - name: Toolchain & Libraries aus Cache laden
