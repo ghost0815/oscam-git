@@ -40,18 +40,25 @@ jobs:
           paths.ensure_dirs()
           load_repos(paths.repos_config)
 
-          # Signaturen zur Sicherheit ausgeben und Toolchain installieren
-          print("install_toolchain sig:", inspect.signature(tci.install_toolchain))
+          # Öffentliche Installer-Funktion in core.toolchain_install automatisch finden
+          funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
+          installer = funcs[0]
+          print("Gefundener Installer:", installer.__name__, inspect.signature(installer))
+
+          print("ToolchainRegistry sig:", inspect.signature(ToolchainRegistry))
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
-          all_tcs = reg.all() if hasattr(reg, "all") else list(reg.toolchains.values())
+          all_tcs = reg.all() if hasattr(reg, "all") else (list(reg.toolchains.values()) if hasattr(reg, "toolchains") else list(reg))
           arm_tc = next((t for t in all_tcs if t.name == "armv7_universal"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
           print("Installiere Toolchain:", arm_tc.name)
 
-          sig = inspect.signature(tci.install_toolchain)
-          if len(sig.parameters) == 2:
-              tci.install_toolchain(arm_tc, paths)
+          sig = inspect.signature(installer)
+          params = list(sig.parameters.keys())
+          if len(params) == 2:
+              installer(arm_tc, paths)
+          elif len(params) == 3:
+              installer(arm_tc, paths, print)
           else:
-              tci.install_toolchain(arm_tc, paths, print)
+              installer(arm_tc, paths, reg, print)
           '
 
           ./s4 targets
