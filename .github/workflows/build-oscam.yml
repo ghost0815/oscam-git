@@ -9,26 +9,23 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Abhängigkeiten installieren
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils
+          sudo apt-get install -y python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
-          git clone https://git.streamboard.tv/common/simplebuild4.git s4
+          git clone https://streamboard.tv s4
 
       - name: Target einspielen & Binary bauen
         run: |
           mkdir -p s4/data/targets
-          if [ -d "s4-config/targets" ] && [ -n "$(ls -A s4-config/targets/*.yaml 2>/dev/null)" ]; then
-            cp s4-config/targets/*.yaml s4/data/targets/
-          else
-            echo "Keine eigene YAML gefunden – nutze Standard-Target"
-          fi
+          cp -v s4-config/targets/*.yaml s4/data/targets/
           cd s4
+          ./s4 --help || true
           ./s4 targets
           ./s4 build arm_v7
 
@@ -55,7 +52,7 @@ jobs:
           done
 
       - name: Alle IPK-Pakete hochladen
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: oscam-enigma2-ipks
           path: output_ipks/*.ipk
