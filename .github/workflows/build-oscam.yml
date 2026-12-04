@@ -51,24 +51,13 @@ jobs:
           def_file = Path("defaults/repos.yaml")
           def_data = yaml.safe_load(def_file.read_text(encoding="utf-8"))
           def_repos = def_data.get("repos", def_data) if isinstance(def_data, dict) else def_data
-          print("Verfügbare Default-Repos in s4:", [r.get("name") for r in def_repos if isinstance(r, dict)])
 
-          # Prüfen, ob ein mbedtls-Repo schon in defaults/repos.yaml existiert
-          mbed_repo = next((r for r in def_repos if isinstance(r, dict) and "mbedtls" in r.get("name", "").lower()), None)
-
-          # Falls nicht in defaults/repos.yaml, aus s4-config/repos.local.yaml kopieren oder anlegen
           local_src = Path("../s4-config/repos.local.yaml")
           local_dst = Path("data/repos.local.yaml")
           if local_src.exists():
               local_dst.write_text(local_src.read_text(encoding="utf-8"), encoding="utf-8")
               print("s4-config/repos.local.yaml übernommen")
-          elif not mbed_repo:
-              # Fallback: bekanntes mbedtls-openssl Repo registrieren
-              custom = {"repos": [{"name": "mbedtls-openssl", "url": "https://github.com", "branch": "master"}]}
-              local_dst.write_text(yaml.safe_dump(custom), encoding="utf-8")
-              print("Hinweis: Standard-Fallback für mbedtls-openssl in data/repos.local.yaml angelegt")
 
-          # Alle aktiven Repos (defaults + local) einlesen
           all_repos = list(def_repos)
           if local_dst.exists():
               ld = yaml.safe_load(local_dst.read_text(encoding="utf-8"))
@@ -92,7 +81,9 @@ jobs:
                       sha = "error"
                   current[name] = sha
 
-          state_str = f"mbedtls={current.get(\"mbedtls-openssl\", \"\")};default={current.get(\"default\", \"\")}"
+          m_sha = current.get("mbedtls-openssl", "")
+          d_sha = current.get("default", "")
+          state_str = f"mbedtls={m_sha};default={d_sha}"
           print("Aktuelle Remote-Commits:", state_str)
 
           last_file = Path("data/last_commits.txt")
@@ -100,8 +91,9 @@ jobs:
           print("Letzter gebauter Stand:", last_str)
 
           changed = (state_str != last_str)
+          flag_str = "true" if changed else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"changed={\"true\" if changed else \"false\"}\n")
+              f.write(f"changed={flag_str}\n")
               f.write(f"state={state_str}\n")
           '
 
@@ -207,3 +199,20 @@ jobs:
               echo "2.0" > "$WORK/debian-binary"
               tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
+              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
+            done
+          done
+
+      - name: Commit-Status für nächsten automatischen Lauf merken
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        run: |
+          if [ -n "${{ steps.check_commits.outputs.state }}" ]; then
+            echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
+          fi
+
+      - name: Alle 6 IPK-Pakete hochladen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: oscam-vuplus4k-ipks
+          path: output_ipks/*.ipk
