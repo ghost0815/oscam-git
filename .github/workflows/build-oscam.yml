@@ -23,13 +23,9 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: s4 CLI-Parameter prüfen & Binary bauen
+      - name: s4 Toolchain-Struktur prüfen
         run: |
-          mkdir -p s4/data/targets
-          cp -v s4-config/targets/*.yaml s4/data/targets/
           cd s4
-          # Liest die erlaubten CLI-Parameter direkt aus dem s4-Skript aus, ohne die UI zu öffnen
-          grep -rn "argparse\|sys.argv\|build\|target\|toolchain" . --include="*.py" -E | head -n 40 || true
-          cat s4 | head -n 60 || true
-          # Startet den Build mit Timeout, damit nichts hängen bleibt
-          timeout 600s ./s4 build arm_v7
+          find . -maxdepth 3 -not -path '*/.*'
+          grep -rn "No toolchains configured" . -A 15 -B 15 || true
+          cat s4 | tail -n +61 || true
