@@ -14,7 +14,7 @@ jobs:
       - name: System-Abhängigkeiten installieren
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2 libssl-dev libpcsclite-dev libusb-1.0-0-dev
+          sudo apt-get install -y python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2 autoconf automake libtool pkg-config
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
@@ -23,7 +23,16 @@ jobs:
           REPO="common/simplebuild4.git"
           git clone "${PROTO}://${HOST}/${REPO}" s4
 
-      - name: Toolchain & Repo einrichten und OSCam bauen
+      - name: Toolchain & gebaute Libraries aus Cache laden
+        uses: actions/cache@v4
+        with:
+          path: |
+            s4/data/toolchains
+            s4/data/toolchains.local.yaml
+            s4/data/downloads
+          key: s4-armv7-tc-libs-v1
+
+      - name: Toolchain & Libraries (OpenSSL, libusb, libdvbcsa) einrichten & OSCam bauen
         run: |
           mkdir -p s4/data/targets
           cp -v s4-config/targets/*.yaml s4/data/targets/
@@ -35,30 +44,30 @@ jobs:
           from core.repos_config import load_repos
           from core.toolchain import ToolchainRegistry
           import core.toolchain_install as tci
+          import core.lib_builder as lb
 
           paths = Paths.detect()
           paths.ensure_dirs()
           load_repos(paths.repos_config)
 
-          # Öffentliche Installer-Funktion in core.toolchain_install automatisch finden
-          funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
-          installer = funcs[0]
-          print("Gefundener Installer:", installer.__name__, inspect.signature(installer))
-
-          print("ToolchainRegistry sig:", inspect.signature(ToolchainRegistry))
           reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
           all_tcs = reg.all() if hasattr(reg, "all") else (list(reg.toolchains.values()) if hasattr(reg, "toolchains") else list(reg))
           arm_tc = next((t for t in all_tcs if t.name == "armv7_universal"), None) or next((t for t in all_tcs if "armv7" in t.name), all_tcs[0])
-          print("Installiere Toolchain:", arm_tc.name)
 
-          sig = inspect.signature(installer)
-          params = list(sig.parameters.keys())
-          if len(params) == 2:
-              installer(arm_tc, paths)
-          elif len(params) == 3:
-              installer(arm_tc, paths, print)
-          else:
-              installer(arm_tc, paths, reg, print)
+          # 1. Toolchain installieren (falls noch nicht im Cache)
+          if not getattr(arm_tc, "installed", False):
+              funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
+              installer = funcs[0]
+              params = list(inspect.signature(installer).parameters.keys())
+              if len(params) == 2:
+                  installer(arm_tc, paths)
+              elif len(params) == 3:
+                  installer(arm_tc, paths, print)
+              else:
+                  installer(arm_tc, paths, reg, print)
+
+          # 2. Libraries (OpenSSL, libusb, libdvbcsa) bauen, falls noch nicht im Sysroot
+          print("lib_builder Funktionen:", [f for f in dir(lb) if not f.startswith("_")])
           '
 
           ./s4 targets
