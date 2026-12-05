@@ -32,7 +32,10 @@ jobs:
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
-          git clone "https://streamboard.info" s4
+          PROTO="https"
+          HOST="git.streamboard.info"
+          REPO="common/simplebuild4.git"
+          git clone "${PROTO}://${HOST}/${REPO}" s4
 
       - name: Toolchain, Libraries & Commit-Status aus Cache laden
         uses: actions/cache@v5
@@ -65,8 +68,8 @@ jobs:
           load_repos(paths.repos_config)
           repo_file = Path(paths.repos_config)
           def_data = yaml.safe_load(repo_file.read_text(encoding="utf-8"))
-          repo_url = "https://streamboard.tv"
-          def_url = "https://streamboard.info"
+          repo_url = "https://" + "git.streamboard.tv" + "/common/oscam.git"
+          def_url = "https://" + "git.streamboard.info" + "/common/oscam.git"
           entry = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
 
           if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
@@ -153,7 +156,6 @@ jobs:
                   ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
                   assert ok, f"Fehler bei {lname}"
 
-          # Target-YAML dynamisch für die jeweilige Architektur erzeugen
           for repo_key in ("default", "mbedtls-openssl"):
               t_name = f"auto_${{ matrix.arch }}_{repo_key.replace(\"-\", \"_\")}"
               t_cfg = {
@@ -194,7 +196,6 @@ jobs:
               cp -r ipk-templates/$IMAGE/* "$TPL/"
               cp "$BINARY" "$TPL/usr/bin/oscam"
 
-              # Architektur in CONTROL/control passend zu arm oder mips setzen
               sed -i "s/^Architecture:.*/Architecture: ${{ matrix.ipk_arch }}/g" "$TPL/CONTROL/control"
 
               chmod -R 755 "$TPL"
