@@ -161,11 +161,11 @@ jobs:
       - name: Commit-Status merken
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         run: |
-          [ -n "${{ steps.check_commits.outputs.state }}" ] && echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
+          echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
 
-      - name: Alle 6 IPK-Pakete hochladen
+      - name: IPK-Pakete hochladen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: oscam-vuplus4k-ipks
           path: output_ipks/*.ipk
