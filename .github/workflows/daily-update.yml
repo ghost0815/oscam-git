@@ -16,9 +16,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Aktuellen Stand aus dem Repository laden
+      # 1. Aktuellen Stand aus dem Repository laden (nutzt nativ Node.js 24)
       - name: Repository auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 2. Hier dein eigentliches Skript / deine Logik ausführen
       - name: Skript ausführen
@@ -29,7 +29,7 @@ jobs:
       # 3. Änderungen prüfen, committen und pushen
       - name: Änderungen speichern und pushen
         run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "github-actions[bot]"
           git add .
           git diff --quiet && git diff --staged --quiet || (git commit -m "Automatischer täglicher Stand" && git push)
