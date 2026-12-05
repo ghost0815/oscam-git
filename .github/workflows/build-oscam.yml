@@ -157,7 +157,8 @@ jobs:
                   assert ok, f"Fehler bei {lname}"
 
           for repo_key in ("default", "mbedtls-openssl"):
-              t_name = f"auto_${{ matrix.arch }}_{repo_key.replace(\"-\", \"_\")}"
+              safe_key = repo_key.replace("-", "_")
+              t_name = f"auto_${{ matrix.arch }}_{safe_key}"
               t_cfg = {
                   "name": t_name,
                   "toolchain": tc.name,
