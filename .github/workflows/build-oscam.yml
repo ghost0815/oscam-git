@@ -171,10 +171,9 @@ jobs:
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
               (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${{ matrix.arch }}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
             done
-          done
-
-      - name: Commit-Status merken
+                - name: Gebaute IPKs hochladen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_${{ matrix.arch }}.txt"
-
-      - name: Gebaute IPKs hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscam-ipks-${{ matrix.arch }}
+          path: output_ipks/*.ipk
