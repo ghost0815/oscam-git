@@ -45,9 +45,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-v2-${{ github.run_id }}
+          key: s4-${{ matrix.arch }}-v3-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-v2-
+            s4-${{ matrix.arch }}-v3-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
@@ -112,7 +112,7 @@ jobs:
           export ac_cv_func_malloc_0_nonnull=yes
           export ac_cv_func_realloc_0_nonnull=yes
           python3 -c '
-          import inspect, yaml
+          import inspect, os, yaml
           from pathlib import Path
           from core.paths import Paths
           from core.repos_config import load_repos
@@ -130,13 +130,10 @@ jobs:
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
 
-          print("Verfügbare Toolchains:", [t.name for t in all_tcs])
-
           arch = "${{ matrix.arch }}"
           if arch == "arm":
               tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), all_tcs[0])
           else:
-              # Für MIPS bevorzugt Vu+ / Dreambox / OE2.0 MIPS-Toolchain wählen (nicht das generische mipsel)
               tc = next((t for t in all_tcs if "vuplus" in t.name.lower() and "mips" in t.name.lower()), None)
               if not tc:
                   tc = next((t for t in all_tcs if ("oe20" in t.name.lower() or "dreambox" in t.name.lower() or "mips32" in t.name.lower()) and "mips" in t.name.lower()), None)
@@ -155,9 +152,13 @@ jobs:
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
 
+          tc_dir = paths.toolchains_dir / tc.name
+          bin_dirs = [str(p.parent) for p in tc_dir.rglob(f"{tc.prefix}gcc")]
+          if bin_dirs:
+              os.environ["PATH"] = ":".join(bin_dirs) + ":" + os.environ.get("PATH", "")
+
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
-          tc_dir = paths.toolchains_dir / tc.name
           for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
               if recipe and not (recipe.get("pc_file") and list(tc_dir.rglob(recipe["pc_file"]))):
