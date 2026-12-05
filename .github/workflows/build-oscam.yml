@@ -107,7 +107,7 @@ jobs:
           if not all_tcs and hasattr(ToolchainRegistry, "load"):
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
-          tc = next((t for t in all_tcs if t.name == ""oe20_mipsel"), all_tcs[0])
+          tc = next((t for t in all_tcs if t.name == "oe20_mipsel"), all_tcs[0])
           print(f"Gewählte Toolchain: {tc.name}")
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
