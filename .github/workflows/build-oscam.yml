@@ -47,9 +47,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-v7-${{ github.run_id }}
+          key: s4-${{ matrix.arch }}-v8-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-v7-
+            s4-${{ matrix.arch }}-v8-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
