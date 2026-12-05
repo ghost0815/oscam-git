@@ -1,4 +1,4 @@
-name: Build OSCam IPKs (Vu+ 4K - mbedTLS & Master)
+name: Build OSCam IPKs (ARM & MIPS - mbedTLS & Master)
 
 on:
   workflow_dispatch:
@@ -8,6 +8,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm
+            tc_hint: vuplus4k_armv7a
+            ipk_arch: armv7ahf-vfp-neon
+            extra_flags: WITH_ARM_NEON
+          - arch: mips
+            tc_hint: mipsel
+            ipk_arch: mips32el
+            extra_flags: ""
+
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
@@ -19,10 +32,7 @@ jobs:
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
-          PROTO="https"
-          HOST="git.streamboard.info"
-          REPO="common/simplebuild4.git"
-          git clone "${PROTO}://${HOST}/${REPO}" s4
+          git clone "https://streamboard.info" s4
 
       - name: Toolchain, Libraries & Commit-Status aus Cache laden
         uses: actions/cache@v5
@@ -31,17 +41,18 @@ jobs:
             s4/data/toolchains
             s4/data/toolchains.local.yaml
             s4/data/downloads
-            s4/data/last_commits.txt
-          key: s4-vuplus4k-armv7a-dual-${{ github.run_id }}
+            s4/data/last_commits_${{ matrix.arch }}.txt
+          key: s4-${{ matrix.arch }}-dual-${{ github.run_id }}
           restore-keys: |
-            s4-vuplus4k-armv7a-dual-
-            s4-vuplus4k-armv7a-openssl-v3
+            s4-${{ matrix.arch }}-dual-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
         run: |
           mkdir -p s4/data/targets s4/data/bin
-          cp -v s4-config/targets/*.yaml s4/data/targets/
+          if [ -d "s4-config/targets" ]; then
+            cp -v s4-config/targets/*.yaml s4/data/targets/ || true
+          fi
           cd s4
           python3 -c '
           import os, subprocess, yaml
@@ -54,8 +65,8 @@ jobs:
           load_repos(paths.repos_config)
           repo_file = Path(paths.repos_config)
           def_data = yaml.safe_load(repo_file.read_text(encoding="utf-8"))
-          repo_url = "https://" + "git.streamboard.tv/common/oscam.git"
-          def_url = "https://" + "git.streamboard.info/common/oscam.git"
+          repo_url = "https://streamboard.tv"
+          def_url = "https://streamboard.info"
           entry = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
 
           if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
@@ -83,7 +94,7 @@ jobs:
           m_sha = get_sha(repo_url, "mbedtls-openssl")
           d_sha = get_sha(def_url, "HEAD")
           state_str = f"mbedtls={m_sha};default={d_sha}"
-          last_file = Path("data/last_commits.txt")
+          last_file = Path("data/last_commits_${{ matrix.arch }}.txt")
           last_str = last_file.read_text(encoding="utf-8").strip() if last_file.exists() else ""
           changed = "true" if state_str != last_str else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -97,6 +108,7 @@ jobs:
           cd s4
           python3 -c '
           import inspect, yaml
+          from pathlib import Path
           from core.paths import Paths
           from core.repos_config import load_repos
           from core.toolchain import ToolchainRegistry
@@ -113,7 +125,16 @@ jobs:
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
 
-          tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), all_tcs[0])
+          hint = "${{ matrix.tc_hint }}"
+          arch = "${{ matrix.arch }}"
+          tc = next((t for t in all_tcs if t.name == hint), None)
+          if not tc:
+              tc = next((t for t in all_tcs if arch in t.name.lower() and ("vuplus" in t.name.lower() or "oe" in t.name.lower() or "mipsel" in t.name.lower())), None)
+          if not tc:
+              tc = next((t for t in all_tcs if arch in t.name.lower()), all_tcs[0])
+
+          print(f"Gewählte Toolchain für {arch}: {tc.name}")
+
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
@@ -131,41 +152,54 @@ jobs:
                   lname = recipe["name"]
                   ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
                   assert ok, f"Fehler bei {lname}"
-          '
-          ./s4 targets
-          ./s4 build arm_v7 HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_ARM_NEON WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS
 
-      - name: IPK-Pakete für mbedTLS-OpenSSL und Master erstellen
+          # Target-YAML dynamisch für die jeweilige Architektur erzeugen
+          for repo_key in ("default", "mbedtls-openssl"):
+              t_name = f"auto_${{ matrix.arch }}_{repo_key.replace(\"-\", \"_\")}"
+              t_cfg = {
+                  "name": t_name,
+                  "toolchain": tc.name,
+                  "repo": repo_key
+              }
+              Path(f"data/targets/{t_name}.yaml").write_text(yaml.safe_dump(t_cfg), encoding="utf-8")
+          '
+
+          COMMON_FLAGS="HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBDVBCSA USE_LIBUSB USE_COMPRESS ${{ matrix.extra_flags }}"
+
+          echo "=== Baue Master (OpenSSL) für ${{ matrix.arch }} ==="
+          ./s4 build "auto_${{ matrix.arch }}_default" $COMMON_FLAGS USE_LIBCRYPTO
+
+          echo "=== Baue mbedTLS-OpenSSL für ${{ matrix.arch }} ==="
+          ./s4 build "auto_${{ matrix.arch }}_mbedtls_openssl" $COMMON_FLAGS USE_MBEDTLS
+
+      - name: IPK-Pakete für mbedTLS und Master erstellen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         run: |
           mkdir -p output_ipks
           for VARIANT in mbedtls-openssl default; do
-            BINARY=$(find s4/data/binaries -type f -name "oscam*${VARIANT}*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
-            test -n "$BINARY"
             LABEL="mbedtls"
             [ "$VARIANT" = "default" ] && LABEL="master"
+
+            BINARY=$(find s4/data/binaries -type f -name "oscam*${VARIANT}*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
+            if [ -z "$BINARY" ]; then
+              BINARY=$(find s4/data/binaries -type f -name "oscam*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
+            fi
+            echo "Verwende Binary für $LABEL (${{ matrix.arch }}): $BINARY"
+            test -n "$BINARY"
+
             for IMAGE in openatv openpli vti; do
-              TPL="ipk-templates/$IMAGE"
+              WORK="build_${{ matrix.arch }}_${LABEL}_${IMAGE}"
+              TPL="$WORK/pkg"
               mkdir -p "$TPL/usr/bin"
+              cp -r ipk-templates/$IMAGE/* "$TPL/"
               cp "$BINARY" "$TPL/usr/bin/oscam"
+
+              # Architektur in CONTROL/control passend zu arm oder mips setzen
+              sed -i "s/^Architecture:.*/Architecture: ${{ matrix.ipk_arch }}/g" "$TPL/CONTROL/control"
+
               chmod -R 755 "$TPL"
-              WORK="build_${LABEL}_${IMAGE}"
-              mkdir -p "$WORK"
+              chmod 644 "$TPL/CONTROL/control"
+
               echo "2.0" > "$WORK/debian-binary"
               tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
-            done
-          done
-
-      - name: Commit-Status merken
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: |
-          echo "${{ steps.check_commits.outputs.state }}" > s4/data/last_commits.txt
-
-      - name: IPK-Pakete hochladen
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: oscam-vuplus4k-ipks
-          path: output_ipks/*.ipk
