@@ -47,9 +47,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-v8-${{ github.run_id }}
+          key: s4-${{ matrix.arch }}-v9-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-v8-
+            s4-${{ matrix.arch }}-v9-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
@@ -123,29 +123,46 @@ jobs:
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
           arch = "${{ matrix.arch }}"
-          tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), all_tcs[0]) if arch == "arm" else (
-               next((t for t in all_tcs if "vuplus" in t.name.lower() and "mips" in t.name.lower()), None) or
-               next((t for t in all_tcs if "mips32" in t.name.lower()), None) or
-               next((t for t in all_tcs if "mips" in t.name.lower() and t.name != "mipsel"), all_tcs[0]))
-          print(f"Toolchain ({arch}): {tc.name}")
-          if not getattr(tc, "installed", False):
-              funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
-              installer = funcs[0]
-              params = list(inspect.signature(installer).parameters.keys())
-              if len(params) == 2: installer(tc, paths)
-              elif len(params) == 3: installer(tc, paths, print)
-              else: installer(tc, paths, reg, print)
+          print("Alle s4-Toolchains:", [(t.name, getattr(t, "arch", ""), getattr(t, "prefix", "")) for t in all_tcs])
+
+          def install_tc(t):
+              if not getattr(t, "installed", False):
+                  funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
+                  installer = funcs[0]
+                  params = list(inspect.signature(installer).parameters.keys())
+                  if len(params) == 2: installer(t, paths)
+                  elif len(params) == 3: installer(t, paths, print)
+                  else: installer(t, paths, reg, print)
+
+          if arch == "arm":
+              tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), all_tcs[0])
+              install_tc(tc)
+          else:
+              mips_candidates = [t for t in all_tcs if "mips" in (t.name + str(getattr(t, "arch", ""))).lower()]
+              tc = mips_candidates[0]
+              for cand in mips_candidates:
+                  install_tc(cand)
+                  c_dir = paths.toolchains_dir / cand.name
+                  gccs = list(c_dir.rglob("*-gcc"))
+                  print(f"Prüfe {cand.name}: gccs={gccs}")
+                  if gccs:
+                      tc = cand
+                      break
+
+          print(f"Gewählte Toolchain ({arch}): {tc.name}")
           tc_dir = paths.toolchains_dir / tc.name
-          if (tc_dir / "usr" / "bin").is_dir() and not (tc_dir / "bin").exists():
-              (tc_dir / "bin").symlink_to(tc_dir / "usr" / "bin")
-          os.environ["PATH"] = f"{tc_dir}/bin:{tc_dir}/usr/bin:" + os.environ.get("PATH", "")
+          gcc_dirs = sorted({str(p.parent) for p in tc_dir.rglob("*-gcc")})
+          if gcc_dirs:
+              os.environ["PATH"] = ":".join(gcc_dirs) + ":" + os.environ.get("PATH", "")
+
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
               if recipe and not (recipe.get("pc_file") and list(tc_dir.rglob(recipe["pc_file"]))):
                   lname = recipe["name"]
-                  ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
+                  ver = recipe["variants"][-1] if wanted == "openssl" and len(recipe["variants"]) > 1 else recipe["variants"][0]
+                  ok = build_library(lib_name=lname, version=ver, toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
                   assert ok, f"Fehler bei {lname}"
           if arch == "mips":
               Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
@@ -171,12 +188,3 @@ jobs:
               sed -i "s/^Architecture:.*/Architecture: ${{ matrix.ipk_arch }}/g" "$TPL/CONTROL/control"
               chmod -R 755 "$TPL"
               chmod 644 "$TPL/CONTROL/control"
-              echo "2.0" > "$WORK/debian-binary"
-              tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
-              tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${{ matrix.arch }}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
-            done
-          done
-
-          - name: Commit-Status merken
-            if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
