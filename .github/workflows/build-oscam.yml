@@ -137,12 +137,10 @@ jobs:
           tc_dir = paths.toolchains_dir / tc.name
           bin_dir = paths.root / "data" / "bin"
           bin_dir.mkdir(parents=True, exist_ok=True)
-          for tool in tc_dir.rglob("*-*"):
-              if tool.is_file() and os.access(tool, os.X_OK) and tool.parent.name == "bin":
-                  dst = bin_dir / tool.name
-                  if not dst.exists():
-                      dst.symlink_to(tool)
-          os.environ["PATH"] = str(bin_dir) + ":" + os.environ.get("PATH", "")
+          tc_dir = paths.toolchains_dir / tc.name
+          gcc_dirs = list({str(p.parent) for p in tc_dir.rglob("*-gcc")})
+          print("Gefundene Compiler-Ordner:", gcc_dirs)
+          os.environ["PATH"] = ":".join(gcc_dirs) + ":" + os.environ.get("PATH", "")
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
