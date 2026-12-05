@@ -183,7 +183,7 @@ jobs:
 
       - name: Gebaute IPKs hochladen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: oscam-ipks-${{ matrix.arch }}
           path: output_ipks/*.ipk
