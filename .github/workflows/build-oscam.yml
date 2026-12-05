@@ -33,9 +33,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_mips.txt
-          key: s4-mips-openpli-v1-${{ github.run_id }}
+          key: s4-mips-openpli-v2-${{ github.run_id }}
           restore-keys: |
-            s4-mips-openpli-v1-
+            s4-mips-openpli-v2-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
