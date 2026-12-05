@@ -135,7 +135,7 @@ jobs:
               if len(params) == 2: installer(tc, paths)
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
-                   tc_dir = paths.toolchains_dir / tc.name
+          tc_dir = paths.toolchains_dir / tc.name
           if (tc_dir / "usr" / "bin").is_dir() and not (tc_dir / "bin").exists():
               (tc_dir / "bin").symlink_to(tc_dir / "usr" / "bin")
           os.environ["PATH"] = f"{tc_dir}/bin:{tc_dir}/usr/bin:" + os.environ.get("PATH", "")
