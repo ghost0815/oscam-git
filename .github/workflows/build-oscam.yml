@@ -165,6 +165,9 @@ jobs:
               cp -r ipk-templates/$IMAGE/* "$TPL/"
               cp "$BINARY" "$TPL/usr/bin/oscam"
               sed -i "s/^Architecture:.*/Architecture: ${{ matrix.ipk_arch }}/g" "$TPL/CONTROL/control"
+              if [ "$IMAGE" = "vti" ]; then
+              sed -i "s/^CAMNAME=.*/CAMNAME=\"OSCam Git (${LABEL})\"/g" "$TPL/usr/script/"*_cam.sh 2>/dev/null || true
+              fi
               chmod -R 755 "$TPL"
               chmod 644 "$TPL/CONTROL/control"
               echo "2.0" > "$WORK/debian-binary"
