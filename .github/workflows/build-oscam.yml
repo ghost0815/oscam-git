@@ -136,7 +136,9 @@ jobs:
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
           tc_dir = paths.toolchains_dir / tc.name
-          subprocess.run(f"find {tc_dir} -name \"mipsel-*\" -exec sudo ln -sf {{}} /usr/local/bin/ \\;", shell=True)
+          subprocess.run(f"find '{tc_dir}' -name '*gcc*' -ls", shell=True)
+          gcc_dirs = sorted({str(p.parent.resolve()) for p in tc_dir.rglob("*gcc*") if p.is_file()})
+          os.environ["PATH"] = ":".join(gcc_dirs) + ":" + os.environ.get("PATH", "")
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
