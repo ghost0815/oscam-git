@@ -33,9 +33,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_mips.txt
-          key: s4-mips-openpli-v2-${{ github.run_id }}
+          key: s4-mips-openpli-v3-${{ github.run_id }}
           restore-keys: |
-            s4-mips-openpli-v2-
+            s4-mips-openpli-v3-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
@@ -107,7 +107,7 @@ jobs:
           if not all_tcs and hasattr(ToolchainRegistry, "load"):
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
-          tc = next((t for t in all_tcs if t.name == "mips32el_openpli_scarthgap"), all_tcs[0])
+          tc = next((t for t in all_tcs if t.name == ""oe20_mipsel"), all_tcs[0])
           print(f"Gewählte Toolchain: {tc.name}")
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
