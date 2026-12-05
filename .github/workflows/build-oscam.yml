@@ -1,4 +1,4 @@
-name: Build OSCam IPKs (Vu+ Solo SE V2 - MIPS)
+name: Build OSCam IPKs (ARM & MIPS - mbedTLS & Master)
 
 on:
   workflow_dispatch:
@@ -8,6 +8,21 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm
+            target_name: arm_v7
+            tc_name: vuplus4k_armv7a
+            ipk_arch: armv7ahf-vfp-neon
+            extra_flags: WITH_ARM_NEON
+          - arch: mips
+            target_name: mips_vuplus
+            tc_name: oe20_mipsel
+            ipk_arch: mips32el
+            extra_flags: ""
+
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
@@ -32,15 +47,16 @@ jobs:
             s4/data/toolchains
             s4/data/toolchains.local.yaml
             s4/data/downloads
-            s4/data/last_commits_mips.txt
-          key: s4-mips-openpli-v3-${{ github.run_id }}
+            s4/data/last_commits_${{ matrix.arch }}.txt
+          key: s4-${{ matrix.arch }}-dual-v1-${{ github.run_id }}
           restore-keys: |
-            s4-mips-openpli-v3-
+            s4-${{ matrix.arch }}-dual-v1-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
         run: |
           mkdir -p s4/data/targets s4/data/bin
+          cp -v s4-config/targets/*.yaml s4/data/targets/ || true
           cd s4
           python3 -c '
           import os, subprocess, yaml
@@ -76,7 +92,7 @@ jobs:
           m_sha = get_sha(repo_url, "mbedtls-openssl")
           d_sha = get_sha(def_url, "HEAD")
           state_str = f"mbedtls={m_sha};default={d_sha}"
-          last_file = Path("data/last_commits_mips.txt")
+          last_file = Path("data/last_commits_${{ matrix.arch }}.txt")
           changed = "true" if state_str != (last_file.read_text(encoding="utf-8").strip() if last_file.exists() else "") else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"changed={changed}\nstate={state_str}\n")
@@ -107,8 +123,10 @@ jobs:
           if not all_tcs and hasattr(ToolchainRegistry, "load"):
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
-          tc = next((t for t in all_tcs if t.name == "oe20_mipsel"), all_tcs[0])
-          print(f"Gewählte Toolchain: {tc.name}")
+          wanted_tc = "${{ matrix.tc_name }}"
+          arch = "${{ matrix.arch }}"
+          tc = next((t for t in all_tcs if t.name == wanted_tc), all_tcs[0])
+          print(f"Gewählte Toolchain ({arch}): {tc.name}")
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
@@ -117,12 +135,6 @@ jobs:
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
           tc_dir = paths.toolchains_dir / tc.name
-          (tc_dir / "bin").mkdir(parents=True, exist_ok=True)
-          for tool in tc_dir.rglob("mipsel-oe-linux-*"):
-              if tool.is_file() and tool.parent != (tc_dir / "bin"):
-                  dst = tc_dir / "bin" / tool.name
-                  if not dst.exists():
-                      dst.symlink_to(tool)
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
@@ -131,10 +143,11 @@ jobs:
                   lname = recipe["name"]
                   ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
                   assert ok, f"Fehler bei {lname}"
-          Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
+          if arch == "mips":
+              Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
           '
           ./s4 targets
-          ./s4 build mips_vuplus HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS || (tail -n 60 data/logs/*.build-make.log; exit 1)
+          ./s4 build "${{ matrix.target_name }}" HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS ${{ matrix.extra_flags }} || (tail -n 60 data/logs/*.build-make.log; exit 1)
 
       - name: IPK-Pakete erstellen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
@@ -146,28 +159,28 @@ jobs:
             LABEL="mbedtls"
             [ "$VARIANT" = "default" ] && LABEL="master"
             for IMAGE in openatv openpli vti; do
-              WORK="build_mips_${LABEL}_${IMAGE}"
+              WORK="build_${{ matrix.arch }}_${LABEL}_${IMAGE}"
               TPL="$WORK/pkg"
               mkdir -p "$TPL/usr/bin"
               cp -r ipk-templates/$IMAGE/* "$TPL/"
               cp "$BINARY" "$TPL/usr/bin/oscam"
-              sed -i "s/^Architecture:.*/Architecture: mips32el/g" "$TPL/CONTROL/control"
+              sed -i "s/^Architecture:.*/Architecture: ${{ matrix.ipk_arch }}/g" "$TPL/CONTROL/control"
               chmod -R 755 "$TPL"
               chmod 644 "$TPL/CONTROL/control"
               echo "2.0" > "$WORK/debian-binary"
               tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-mips-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
+              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${{ matrix.arch }}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
             done
           done
 
       - name: Commit-Status merken
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_mips.txt"
+        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_${{ matrix.arch }}.txt"
 
       - name: Gebaute IPKs hochladen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: oscam-ipks-mips
+          name: oscam-ipks-${{ matrix.arch }}
           path: output_ipks/*.ipk
