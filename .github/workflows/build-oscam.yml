@@ -13,6 +13,208 @@ jobs:
       matrix:
         include:
           - arch: arm
+            target_name: arm_v7
+            ipk_arch: armv7ahf-vfp-neon
+            extra_flags: WITH_ARM_NEON
+          - arch: mips
+            target_name: mips_vuplus
+            ipk_arch: mips32el
+            extra_flags: ""
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v5
+
+      - name: System-Abhängigkeiten installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2 autoconf automake libtool pkg-config
+
+      - name: SimpleBuild 4 (s4) klonen
+        run: |
+          PROTO="https"
+          HOST="git.streamboard.info"
+          REPO="common/simplebuild4.git"
+          git clone "${PROTO}://${HOST}/${REPO}" s4
+
+      - name: Toolchain, Libraries & Commit-Status aus Cache laden
+        uses: actions/cache@v5
+        with:
+          path: |
+            s4/data/toolchains
+            s4/data/toolchains.local.yaml
+            s4/data/downloads
+            s4/data/last_commits_${{ matrix.arch }}.txt
+          key: s4-${{ matrix.arch }}-v2-${{ github.run_id }}
+          restore-keys: |
+            s4-${{ matrix.arch }}-v2-
+
+      - name: Repos prüfen & auf neue OSCam-Commits testen
+        id: check_commits
+        run: |
+          mkdir -p s4/data/targets s4/data/bin
+          if [ -d "s4-config/targets" ]; then
+            cp -v s4-config/targets/*.yaml s4/data/targets/ || true
+          fi
+          cd s4
+          python3 -c '
+          import os, subprocess, yaml
+          from pathlib import Path
+          from core.paths import Paths
+          from core.repos_config import load_repos
+
+          paths = Paths.detect()
+          paths.ensure_dirs()
+          load_repos(paths.repos_config)
+          repo_file = Path(paths.repos_config)
+          def_data = yaml.safe_load(repo_file.read_text(encoding="utf-8"))
+          repo_url = "https://" + "git.streamboard.tv" + "/common/oscam.git"
+          def_url = "https://" + "git.streamboard.info" + "/common/oscam.git"
+          entry = {"url": repo_url, "branch": "mbedtls-openssl", "vcs": "git"}
+
+          if isinstance(def_data, dict) and isinstance(def_data.get("repos"), dict):
+              def_data["repos"]["mbedtls-openssl"] = entry
+              custom = {"repos": {"mbedtls-openssl": entry}}
+          elif isinstance(def_data, dict) and isinstance(def_data.get("repos"), list):
+              if not any(isinstance(r, dict) and r.get("name") == "mbedtls-openssl" for r in def_data["repos"]):
+                  def_data["repos"].append({"name": "mbedtls-openssl", **entry})
+              custom = {"repos": [{"name": "mbedtls-openssl", **entry}]}
+          else:
+              def_data = def_data or {}
+              def_data["mbedtls-openssl"] = entry
+              custom = {"mbedtls-openssl": entry}
+
+          repo_file.write_text(yaml.safe_dump(def_data), encoding="utf-8")
+          Path("data/repos.local.yaml").write_text(yaml.safe_dump(custom), encoding="utf-8")
+
+          def get_sha(u, b):
+              try:
+                  o = subprocess.check_output(["git", "ls-remote", u, b], text=True).strip()
+                  return o.split()[0] if o else "unknown"
+              except Exception:
+                  return "error"
+
+          m_sha = get_sha(repo_url, "mbedtls-openssl")
+          d_sha = get_sha(def_url, "HEAD")
+          state_str = f"mbedtls={m_sha};default={d_sha}"
+          last_file = Path("data/last_commits_${{ matrix.arch }}.txt")
+          last_str = last_file.read_text(encoding="utf-8").strip() if last_file.exists() else ""
+          changed = "true" if state_str != last_str else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"changed={changed}\nstate={state_str}\n")
+          '
+
+      - name: Toolchain & Libraries einrichten & beide OSCam-Branches bauen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        run: |
+          ln -sf "$(which upx)" s4/data/bin/upx
+          cd s4
+          export ac_cv_func_malloc_0_nonnull=yes
+          export ac_cv_func_realloc_0_nonnull=yes
+          python3 -c '
+          import inspect, yaml
+          from pathlib import Path
+          from core.paths import Paths
+          from core.repos_config import load_repos
+          from core.toolchain import ToolchainRegistry
+          import core.toolchain_install as tci
+          from core.lib_builder import build_library
+
+          paths = Paths.detect()
+          paths.ensure_dirs()
+          load_repos(paths.repos_config)
+          reg = ToolchainRegistry(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
+          if hasattr(reg, "load"): reg.load()
+          all_tcs = list(reg.toolchains) if getattr(reg, "toolchains", None) else []
+          if not all_tcs and hasattr(ToolchainRegistry, "load"):
+              reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
+              all_tcs = list(reg.toolchains)
+
+          print("Verfügbare Toolchains:", [t.name for t in all_tcs])
+
+          arch = "${{ matrix.arch }}"
+          if arch == "arm":
+              tc = next((t for t in all_tcs if t.name == "vuplus4k_armv7a"), all_tcs[0])
+          else:
+              # Für MIPS bevorzugt Vu+ / Dreambox / OE2.0 MIPS-Toolchain wählen (nicht das generische mipsel)
+              tc = next((t for t in all_tcs if "vuplus" in t.name.lower() and "mips" in t.name.lower()), None)
+              if not tc:
+                  tc = next((t for t in all_tcs if ("oe20" in t.name.lower() or "dreambox" in t.name.lower() or "mips32" in t.name.lower()) and "mips" in t.name.lower()), None)
+              if not tc:
+                  tc = next((t for t in all_tcs if "mipsel" in t.name.lower() and t.name != "mipsel"), None)
+              if not tc:
+                  tc = next((t for t in all_tcs if "mips" in t.name.lower()), all_tcs[0])
+
+          print(f"Gewählte Toolchain für {arch}: {tc.name}")
+
+          if not getattr(tc, "installed", False):
+              funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
+              installer = funcs[0]
+              params = list(inspect.signature(installer).parameters.keys())
+              if len(params) == 2: installer(tc, paths)
+              elif len(params) == 3: installer(tc, paths, print)
+              else: installer(tc, paths, reg, print)
+
+          libs_yaml = paths.root / "defaults" / "libraries.yaml"
+          libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
+          tc_dir = paths.toolchains_dir / tc.name
+          for wanted in ("openssl", "libdvbcsa", "libusb"):
+              recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
+              if recipe and not (recipe.get("pc_file") and list(tc_dir.rglob(recipe["pc_file"]))):
+                  lname = recipe["name"]
+                  ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
+                  assert ok, f"Fehler bei {lname}"
+
+          if arch == "mips":
+              mips_target = {
+                  "name": "mips_vuplus",
+                  "description": "Vu+ MIPS (OpenATV, OpenPLi, VTi)",
+                  "sources": [
+                      {"name": "mbedtls-openssl", "update_before_build": True},
+                      {"name": "default", "update_before_build": True}
+                  ],
+                  "toolchains": [
+                      {"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}
+                  ]
+              }
+              Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump(mips_target, sort_keys=False), encoding="utf-8")
+          '
+          ./s4 targets
+          ./s4 build "${{ matrix.target_name }}" HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS ${{ matrix.extra_flags }}
+
+      - name: IPK-Pakete für mbedTLS-OpenSSL und Master erstellen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        run: |
+          mkdir -p output_ipks
+          for VARIANT in mbedtls-openssl default; do
+            BINARY=$(find s4/data/binaries -type f -name "oscam*${VARIANT}*" -executable ! -name "*.sh" ! -name "*.py" 2>/dev/null | head -n 1)
+            echo "Verwende Binary für $VARIANT (${{ matrix.arch }}): $BINARY"
+            test -n "$BINARY"
+            LABEL="mbedtls"
+            [ "$VARIANT" = "default" ] && LABEL="master"
+
+            for IMAGE in openatv openpli vti; do
+              WORK="build_${{ matrix.arch }}_${LABEL}_${IMAGE}"
+              TPL="$WORK/pkg"
+              mkdir -p "$TPL/usr/bin"
+              cp -r ipk-templates/$IMAGE/* "$TPL/"
+              cp "$BINARY" "$TPL/usr/bin/oscam"
+
+name: Build OSCam IPKs (ARM & MIPS - mbedTLS & Master)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm
             tc_hint: vuplus4k_armv7a
             ipk_arch: armv7ahf-vfp-neon
             extra_flags: WITH_ARM_NEON
