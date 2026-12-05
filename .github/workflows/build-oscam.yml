@@ -100,6 +100,7 @@ jobs:
         run: |
           ln -sf "$(which upx)" s4/data/bin/upx
           cd s4
+          export PATH="$PWD/data/bin:$PATH"
           export ac_cv_func_malloc_0_nonnull=yes
           export ac_cv_func_realloc_0_nonnull=yes
           python3 -c '
@@ -133,10 +134,14 @@ jobs:
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
           tc_dir = paths.toolchains_dir / tc.name
-          gcc_bins = list(tc_dir.rglob("*-gcc"))
-          print("Gefundene GCC-Binaries:", [str(g) for g in gcc_bins])
-          if gcc_bins:
-              os.environ["PATH"] = ":".join(str(g.parent) for g in gcc_bins) + ":" + os.environ.get("PATH", "")
+          bin_dir = paths.root / "data" / "bin"
+          bin_dir.mkdir(parents=True, exist_ok=True)
+          for tool in tc_dir.rglob("*-*"):
+              if tool.is_file() and os.access(tool, os.X_OK) and tool.parent.name == "bin":
+                  dst = bin_dir / tool.name
+                  if not dst.exists():
+                      dst.symlink_to(tool)
+          os.environ["PATH"] = f"{bin_dir}:{os.environ.get(\"PATH\", \"\")}" if False else f"{bin_dir}:" + os.environ.get("PATH", "")
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
