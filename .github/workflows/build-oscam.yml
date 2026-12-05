@@ -16,6 +16,11 @@ jobs:
             target_name: arm_v7
             tc_name: vuplus4k_armv7a
             ipk_arch: armv7ahf-vfp-neon
+            extra_flags: WITH_ARM_NEON
+          - arch: mips
+            target_name: mips_vuplus
+            tc_name: mips32el_openpli_scarthgap
+            ipk_arch: mips32el
             extra_flags: ""
 
     steps:
