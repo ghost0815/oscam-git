@@ -22,7 +22,6 @@ jobs:
             tc_name: mips32el_openpli_scarthgap
             ipk_arch: mips32el
             extra_flags: ""
-
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
