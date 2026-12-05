@@ -45,9 +45,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-v5-${{ github.run_id }}
+          key: s4-${{ matrix.arch }}-v6-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-v5-
+            s4-${{ matrix.arch }}-v6-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
@@ -86,7 +86,9 @@ jobs:
                   return subprocess.check_output(["git", "ls-remote", u, b], text=True).strip().split()[0]
               except Exception:
                   return "error"
-          state_str = f"mbedtls={get_sha(repo_url, \"mbedtls-openssl\")};default={get_sha(def_url, \"HEAD\")}"
+          m_sha = get_sha(repo_url, "mbedtls-openssl")
+          d_sha = get_sha(def_url, "HEAD")
+          state_str = f"mbedtls={m_sha};default={d_sha}"
           last_file = Path("data/last_commits_${{ matrix.arch }}.txt")
           changed = "true" if state_str != (last_file.read_text(encoding="utf-8").strip() if last_file.exists() else "") else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -140,8 +142,9 @@ jobs:
           for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
               if recipe and not (recipe.get("pc_file") and list(tc_dir.rglob(recipe["pc_file"]))):
-                  ok = build_library(lib_name=recipe["name"], version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
-                  assert ok, f"Fehler bei {recipe[\"name\"]}"
+                  lname = recipe["name"]
+                  ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
+                  assert ok, f"Fehler bei {lname}"
           if arch == "mips":
               Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
           '
@@ -171,13 +174,7 @@ jobs:
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
               (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${{ matrix.arch }}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
             done
+          done
+
       - name: Commit-Status merken
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_${{ matrix.arch }}.txt"
-
-      - name: Gebaute IPKs hochladen
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: oscam-ipks-${{ matrix.arch }}
-          path: output_ipks/*.ipk
