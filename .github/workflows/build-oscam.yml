@@ -38,6 +38,7 @@ jobs:
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
+          rm -rf s4
           PROTO="https"
           HOST="git.streamboard.info"
           REPO="common/simplebuild4.git"
