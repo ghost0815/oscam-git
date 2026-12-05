@@ -117,7 +117,7 @@ jobs:
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
           tc_dir = paths.toolchains_dir / tc.name
-                    (tc_dir / "bin").mkdir(parents=True, exist_ok=True)
+          (tc_dir / "bin").mkdir(parents=True, exist_ok=True)
           for tool in tc_dir.rglob("mipsel-oe-linux-*"):
               if tool.is_file() and tool.parent != (tc_dir / "bin"):
                   dst = tc_dir / "bin" / tool.name
