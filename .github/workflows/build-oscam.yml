@@ -45,9 +45,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-v3-${{ github.run_id }}
+          key: s4-${{ matrix.arch }}-v4-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-v3-
+            s4-${{ matrix.arch }}-v4-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
@@ -153,7 +153,7 @@ jobs:
               else: installer(tc, paths, reg, print)
 
           tc_dir = paths.toolchains_dir / tc.name
-          bin_dirs = [str(p.parent) for p in tc_dir.rglob(f"{tc.prefix}gcc")]
+          bin_dirs = [str(p) for p in tc_dir.rglob("bin") if p.is_dir()]
           if bin_dirs:
               os.environ["PATH"] = ":".join(bin_dirs) + ":" + os.environ.get("PATH", "")
 
@@ -200,4 +200,3 @@ jobs:
               mkdir -p "$TPL/usr/bin"
               cp -r ipk-templates/$IMAGE/* "$TPL/"
               cp "$BINARY" "$TPL/usr/bin/oscam"
-
