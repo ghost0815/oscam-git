@@ -1,5 +1,3 @@
-
-
 name: Build OSCam IPKs (ARM & MIPS - mbedTLS & Master)
 
 on:
@@ -26,12 +24,9 @@ jobs:
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
-      - name: Repository auschecken
-        uses: actions/checkout@v5
-        
+
       - name: System-Abhängigkeiten installieren
         run: |
-          rm -rf s4
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386 python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2 autoconf automake libtool pkg-config
@@ -39,13 +34,6 @@ jobs:
       - name: SimpleBuild 4 (s4) klonen
         run: |
           rm -rf s4
-          PROTO="https"
-          HOST="git.streamboard.info"
-          REPO="common/simplebuild4.git"
-          git clone "${PROTO}://${HOST}/${REPO}" s4
-
-      - name: SimpleBuild 4 (s4) klonen
-        run: |
           PROTO="https"
           HOST="git.streamboard.info"
           REPO="common/simplebuild4.git"
@@ -59,9 +47,9 @@ jobs:
             s4/data/toolchains.local.yaml
             s4/data/downloads
             s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-v6-${{ github.run_id }}
+          key: s4-${{ matrix.arch }}-v7-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-v6-
+            s4-${{ matrix.arch }}-v7-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
@@ -118,7 +106,7 @@ jobs:
           export ac_cv_func_malloc_0_nonnull=yes
           export ac_cv_func_realloc_0_nonnull=yes
           python3 -c '
-          import inspect, os, yaml
+          import inspect, os, subprocess, yaml
           from pathlib import Path
           from core.paths import Paths
           from core.repos_config import load_repos
@@ -147,12 +135,9 @@ jobs:
               if len(params) == 2: installer(tc, paths)
               elif len(params) == 3: installer(tc, paths, print)
               else: installer(tc, paths, reg, print)
-             tc_dir = paths.toolchains_dir / tc.name
-             import subprocess
-             subprocess.run(f"find '{tc_dir}' -name 'mipsel-*' -type f,l -exec sudo ln -sf {{}} /usr/local/bin/ \\;", shell=True)
-             if not Path("/usr/local/bin/mipsel-buildroot-linux-gnu-gcc").exists():
-            subprocess.run("for t in /usr/bin/mipsel-linux-gnu-*; do sudo ln -sf \"$t\" \"/usr/local/bin/$(basename \"$t\" | sed 's/mipsel-linux-gnu-/mipsel-buildroot-linux-gnu-/')\"; done", shell=True)
-            libs_yaml = paths.root / "defaults" / "libraries.yaml"
+          tc_dir = paths.toolchains_dir / tc.name
+          subprocess.run(f"find {tc_dir} -name \"mipsel-*\" -exec sudo ln -sf {{}} /usr/local/bin/ \\;", shell=True)
+          libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
               recipe = next((l for l in libs_data if wanted in l["name"].lower()), None)
@@ -191,13 +176,5 @@ jobs:
             done
           done
 
-      - name: Commit-Status merken
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_${{ matrix.arch }}.txt"
-
-      - name: Gebaute IPKs hochladen
-        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: oscam-ipks-${{ matrix.arch }}
-          path: output_ipks/*.ipk
+          - name: Commit-Status merken
+            if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
