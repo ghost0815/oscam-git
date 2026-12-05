@@ -141,7 +141,7 @@ jobs:
                   dst = bin_dir / tool.name
                   if not dst.exists():
                       dst.symlink_to(tool)
-          os.environ["PATH"] = f"{bin_dir}:{os.environ.get(\"PATH\", \"\")}" if False else f"{bin_dir}:" + os.environ.get("PATH", "")
+          os.environ["PATH"] = str(bin_dir) + ":" + os.environ.get("PATH", "")
           libs_yaml = paths.root / "defaults" / "libraries.yaml"
           libs_data = yaml.safe_load(libs_yaml.read_text(encoding="utf-8")).get("libraries", [])
           for wanted in ("openssl", "libdvbcsa", "libusb"):
