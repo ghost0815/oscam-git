@@ -178,3 +178,11 @@ jobs:
 
       - name: Commit-Status merken
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_${{ matrix.arch }}.txt"
+
+      - name: Gebaute IPKs hochladen
+        if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscam-ipks-${{ matrix.arch }}
+          path: output_ipks/*.ipk
