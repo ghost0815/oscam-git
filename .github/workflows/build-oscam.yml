@@ -1,4 +1,4 @@
-name: Build OSCam IPKs (ARM & MIPS - mbedTLS & Master)
+name: Build OSCam IPKs (Vu+ Solo SE V2 - MIPS)
 
 on:
   workflow_dispatch:
@@ -8,21 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm
-            target_name: arm_v7
-            tc_name: vuplus4k_armv7a
-            ipk_arch: armv7ahf-vfp-neon
-            extra_flags: WITH_ARM_NEON
-          - arch: mips
-            target_name: mips_vuplus
-            tc_name: mips32el_openpli_scarthgap
-            ipk_arch: mips32el
-            extra_flags: ""
-
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
@@ -47,16 +32,15 @@ jobs:
             s4/data/toolchains
             s4/data/toolchains.local.yaml
             s4/data/downloads
-            s4/data/last_commits_${{ matrix.arch }}.txt
-          key: s4-${{ matrix.arch }}-final-v1-${{ github.run_id }}
+            s4/data/last_commits_mips.txt
+          key: s4-mips-openpli-v1-${{ github.run_id }}
           restore-keys: |
-            s4-${{ matrix.arch }}-final-v1-
+            s4-mips-openpli-v1-
 
       - name: Repos prüfen & auf neue OSCam-Commits testen
         id: check_commits
         run: |
           mkdir -p s4/data/targets s4/data/bin
-          cp -v s4-config/targets/*.yaml s4/data/targets/ || true
           cd s4
           python3 -c '
           import os, subprocess, yaml
@@ -92,7 +76,7 @@ jobs:
           m_sha = get_sha(repo_url, "mbedtls-openssl")
           d_sha = get_sha(def_url, "HEAD")
           state_str = f"mbedtls={m_sha};default={d_sha}"
-          last_file = Path("data/last_commits_${{ matrix.arch }}.txt")
+          last_file = Path("data/last_commits_mips.txt")
           changed = "true" if state_str != (last_file.read_text(encoding="utf-8").strip() if last_file.exists() else "") else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"changed={changed}\nstate={state_str}\n")
@@ -107,7 +91,7 @@ jobs:
           export ac_cv_func_malloc_0_nonnull=yes
           export ac_cv_func_realloc_0_nonnull=yes
           python3 -c '
-          import inspect, os, yaml
+          import inspect, yaml
           from pathlib import Path
           from core.paths import Paths
           from core.repos_config import load_repos
@@ -123,10 +107,8 @@ jobs:
           if not all_tcs and hasattr(ToolchainRegistry, "load"):
               reg = ToolchainRegistry.load(paths.toolchains_defaults, paths.toolchains_local, paths.toolchains_dir)
               all_tcs = list(reg.toolchains)
-          wanted_tc = "${{ matrix.tc_name }}"
-          arch = "${{ matrix.arch }}"
-          tc = next((t for t in all_tcs if t.name == wanted_tc), all_tcs[0])
-          print(f"Gewählte Toolchain ({arch}): {tc.name}")
+          tc = next((t for t in all_tcs if t.name == "mips32el_openpli_scarthgap"), all_tcs[0])
+          print(f"Gewählte Toolchain: {tc.name}")
           if not getattr(tc, "installed", False):
               funcs = [getattr(tci, f) for f in dir(tci) if not f.startswith("_") and callable(getattr(tci, f)) and getattr(getattr(tci, f), "__module__", "") == "core.toolchain_install"]
               installer = funcs[0]
@@ -143,11 +125,11 @@ jobs:
                   lname = recipe["name"]
                   ok = build_library(lib_name=lname, version=recipe["variants"][0], toolchain_dir=tc_dir, toolchain_prefix=tc.prefix, toolchain_sysroot=tc.sysroot, toolchain_cflags=getattr(tc, "cflags", ""), toolchain_ldflags=getattr(tc, "ldflags", ""), libraries_yaml=libs_yaml, downloads_dir=paths.downloads_dir, logs_dir=paths.logs_dir, log=print)
                   assert ok, f"Fehler bei {lname}"
-          if arch == "mips":
-              Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
+          Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
           '
           ./s4 targets
-       ./s4 build "${{ matrix.target_name }}" HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS ${{ matrix.extra_flags }} || (tail -n 60 data/logs/*.build-make.log; exit 1)
+          ./s4 build mips_vuplus HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO USE_LIBDVBCSA USE_LIBUSB USE_MBEDTLS USE_COMPRESS || (tail -n 60 data/logs/*.build-make.log; exit 1)
+
       - name: IPK-Pakete erstellen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         run: |
@@ -158,28 +140,28 @@ jobs:
             LABEL="mbedtls"
             [ "$VARIANT" = "default" ] && LABEL="master"
             for IMAGE in openatv openpli vti; do
-              WORK="build_${{ matrix.arch }}_${LABEL}_${IMAGE}"
+              WORK="build_mips_${LABEL}_${IMAGE}"
               TPL="$WORK/pkg"
               mkdir -p "$TPL/usr/bin"
               cp -r ipk-templates/$IMAGE/* "$TPL/"
               cp "$BINARY" "$TPL/usr/bin/oscam"
-              sed -i "s/^Architecture:.*/Architecture: ${{ matrix.ipk_arch }}/g" "$TPL/CONTROL/control"
+              sed -i "s/^Architecture:.*/Architecture: mips32el/g" "$TPL/CONTROL/control"
               chmod -R 755 "$TPL"
               chmod 644 "$TPL/CONTROL/control"
               echo "2.0" > "$WORK/debian-binary"
               tar --numeric-owner --group=0 --owner=0 -czf "$WORK/control.tar.gz" -C "$TPL/CONTROL" .
               tar --numeric-owner --group=0 --owner=0 --exclude='CONTROL' -czf "$WORK/data.tar.gz" -C "$TPL" .
-              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-${{ matrix.arch }}-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
+              (cd "$WORK" && ar r "../output_ipks/oscam-${LABEL}-mips-${IMAGE}.ipk" debian-binary control.tar.gz data.tar.gz)
             done
           done
 
       - name: Commit-Status merken
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
-        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_${{ matrix.arch }}.txt"
+        run: echo "${{ steps.check_commits.outputs.state }}" > "s4/data/last_commits_mips.txt"
 
       - name: Gebaute IPKs hochladen
         if: github.event_name == 'workflow_dispatch' || steps.check_commits.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: oscam-ipks-${{ matrix.arch }}
+          name: oscam-ipks-mips
           path: output_ipks/*.ipk
