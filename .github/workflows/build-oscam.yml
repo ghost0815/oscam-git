@@ -24,12 +24,21 @@ jobs:
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v5
+      - name: Repository auschecken
+        uses: actions/checkout@v5
 
       - name: System-Abhängigkeiten installieren
         run: |
-       sudo dpkg --add-architecture i386
-       sudo apt-get update
-       sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386 gcc-mipsel-linux-gnu python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2 autoconf automake libtool pkg-config
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386 gcc-mipsel-linux-gnu python3 python3-pip python3-yaml git make gcc g++ cmake upx-ucl binutils xz-utils bzip2 autoconf automake libtool pkg-config
+
+      - name: SimpleBuild 4 (s4) klonen
+        run: |
+          PROTO="https"
+          HOST="git.streamboard.info"
+          REPO="common/simplebuild4.git"
+          git clone "${PROTO}://${HOST}/${REPO}" s4
 
       - name: SimpleBuild 4 (s4) klonen
         run: |
