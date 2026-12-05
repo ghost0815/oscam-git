@@ -146,6 +146,8 @@ jobs:
           if arch == "mips":
               Path("data/targets/mips_vuplus.yaml").write_text(yaml.safe_dump({"name": "mips_vuplus", "description": "Vu+ MIPS", "sources": [{"name": "mbedtls-openssl", "update_before_build": True}, {"name": "default", "update_before_build": True}], "toolchains": [{"name": tc.name, "use_compress": "1", "compress_level": "--lzma"}]}, sort_keys=False), encoding="utf-8")
           '
+          find data/toolchains -name "libdvbcsa*.so*" -delete
+          find data/toolchains -name "libusb*.so*" -delete          
           ./s4 targets
           ./s4 build "${{ matrix.target_name }}" HAVE_DVBAPI MODULE_MONITOR READ_SDT_CHARSETS WEBIF WEBIF_JQUERY WEBIF_LIVELOG WITH_DEBUG WITH_EXTENDED_CW MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_CCCAM MODULE_CCCSHARE MODULE_CONSTCW MODULE_GBOX MODULE_NEWCAMD MODULE_STREAMRELAY READER_BULCRYPT READER_CONAX READER_CRYPTOWORKS READER_DGCRYPT READER_DRE READER_GRIFFIN READER_IRDETO READER_NAGRA READER_NAGRA_MERLIN READER_SECA READER_TONGFANG READER_VIACCESS READER_VIDEOGUARD CARDREADER_INTERNAL CARDREADER_PHOENIX USE_LIBCRYPTO STATIC_LIBDVBCSA USE_LIBDVBCSA STATIC_LIBUSB USE_LIBUSB USE_MBEDTLS USE_COMPRESS ${{ matrix.extra_flags }} || (tail -n 60 data/logs/*.build-make.log; exit 1)
 
