@@ -189,6 +189,11 @@ set TA1 byte for NDS Videoguard 2 SCs, valid for physical readers only, default:
 1 = force Irdeto SC mode even if RSA key is set for Irdeto tunnled Nagravion SC, default:0
 .RE
 .PP
+\fBl2b_signkey\fP = \fB16-byte hex key\fP
+.RS 3n
+16-byte (32 hex chars) IPRCiLayer handshake signkey; when set, enables Irdeto L2B dynamic CamKey exchange (requires 64-byte \fBrsakey\fP), valid for physical readers only, default:none
+.RE
+.PP
 \fBnagra_read\fP = \fB0\fP|\fB1\fP|\fB2\fP
 .RS 3n
 read Nagravison records (on NCMED SCs only):

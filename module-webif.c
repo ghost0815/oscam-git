@@ -2892,8 +2892,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 		{ tpl_printf(vars, TPLADD, "ECMNOTFOUNDLIMIT", "%u", rdr->ecmnotfoundlimit); }
 
 #ifdef READER_IRDETO
-	// Force Irdeto
+	// Force Irdeto / L2B SignKey
 	tpl_addVar(vars, TPLADD, "FORCEIRDETOCHECKED", (rdr->force_irdeto == 1) ? "checked" : "");
+	for(i = 0; i < rdr->l2b_signkey_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "L2BSIGNKEY", "%02X", rdr->l2b_signkey[i]); }
 #endif
 
 #ifdef READER_CRYPTOWORKS

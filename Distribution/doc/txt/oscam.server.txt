@@ -150,6 +150,9 @@ DESCRIPTIONS
        force_irdeto = 0|1
 	  1 = force Irdeto SC mode even if RSA key is set for Irdeto tunnled Nagravion SC, default:0
 
+       l2b_signkey = 16-byte hex key
+	  16-byte (32 hex chars) IPRCiLayer handshake signkey; when set, enables Irdeto L2B dynamic CamKey exchange (requires 64-byte rsakey), valid for physical readers only, default:none
+
        nagra_read = 0|1|2
 	  read Nagravison records (on NCMED SCs only):
 

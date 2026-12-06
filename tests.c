@@ -50,6 +50,9 @@
 #ifdef CW_CYCLE_CHECK
 #include "module-cw-cycle-check.h"
 #endif
+#ifdef READER_IRDETO
+#include "reader-irdeto.h"
+#endif
 
 /* Feature availability mirroring config.sh's CONFIG_LIB_* rules */
 #if defined(WITH_SSL) || defined(WITH_LIBCRYPTO) || defined(MODULE_CCCAM)
@@ -64,7 +67,8 @@
 #endif
 #if defined(READER_DRE) || defined(MODULE_SCAM) || defined(READER_VIACCESS) || \
     defined(READER_NAGRA) || defined(READER_NAGRA_MERLIN) || \
-    defined(READER_VIDEOGUARD) || defined(READER_CONAX) || defined(READER_TONGFANG)
+    defined(READER_VIDEOGUARD) || defined(READER_CONAX) || defined(READER_TONGFANG) || \
+    defined(READER_IRDETO)
 #define TEST_HAS_DES 1
 #endif
 #if defined(MODULE_CCCAM) || defined(READER_NAGRA) || defined(READER_NAGRA_MERLIN) || defined(READER_SECA)
@@ -74,7 +78,8 @@
 #define TEST_HAS_RC6 1
 #endif
 #if defined(WITH_SSL) || defined(WITH_LIBCRYPTO) || defined(READER_CONAX) || \
-    defined(READER_CRYPTOWORKS) || defined(READER_NAGRA) || defined(READER_NAGRA_MERLIN)
+    defined(READER_CRYPTOWORKS) || defined(READER_NAGRA) || defined(READER_NAGRA_MERLIN) || \
+    defined(READER_IRDETO)
 #define TEST_HAS_BIGNUM 1
 #endif
 
@@ -1595,6 +1600,203 @@ static int run_bn_tests(void)
 }
 #endif /* TEST_HAS_BIGNUM */
 
+#ifdef READER_IRDETO
+static int run_irdeto_l2b_tests(void)
+{
+	int failures = 0;
+
+	/* 1. CW checksum validation (irdeto_l2b_cw_xcrc) */
+	{
+		uint8_t cw[16] = {
+			0x11, 0x22, 0x33, 0x66,
+			0x44, 0x55, 0x66, 0xFF,
+			0xAA, 0xBB, 0xCC, 0x31,
+			0x01, 0x02, 0x03, 0x06
+		};
+		bool ok = (irdeto_l2b_cw_xcrc(cw) == 1);
+		for(int g = 0; g < 4 && ok; g++)
+		{
+			cw[g * 4 + 3] ^= 0x01;
+			if(irdeto_l2b_cw_xcrc(cw) != 0)
+				{ ok = false; }
+			cw[g * 4 + 3] ^= 0x01;
+		}
+		if(!ok)
+			{ test_failf("irdeto_l2b_cw_xcrc valid/corrupt check failed"); failures++; }
+	}
+
+	/* 2. L2B DES-CBC + add7 IV update: encrypt -> decrypt round-trip + chunked IV chaining */
+	{
+		const uint8_t key[8] = { 0x13, 0x34, 0x57, 0x79, 0x9B, 0xBC, 0xDF, 0xF1 };
+		const uint8_t init_iv[8] = { 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF };
+		const uint8_t pt[24] = {
+			0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80,
+			0x11, 0x22, 0x33, 0x66, 0x44, 0x55, 0x66, 0xFF,
+			0xAA, 0xBB, 0xCC, 0x31, 0x01, 0x02, 0x03, 0x06
+		};
+		uint8_t ct[24];
+		uint8_t exp_iv[8];
+		uint32_t sched[32];
+
+		/* Forward encrypt with L2B add7 IV update: ct_i = DES_enc(pt_i ^ iv_i), iv_{i+1} = (ct_i + pt_i) mod 2^64 */
+		memcpy(exp_iv, init_iv, 8);
+		des_set_key(key, sched);
+		for(int b = 0; b < 3; b++)
+		{
+			uint8_t blk[8];
+			for(int k = 0; k < 8; k++)
+				{ blk[k] = pt[b * 8 + k] ^ exp_iv[k]; }
+			des(blk, sched, 1);
+			memcpy(&ct[b * 8], blk, 8);
+			uint32_t carry = 0;
+			for(int k = 7; k >= 0; k--)
+			{
+				uint32_t sum = (uint32_t)blk[k] + (uint32_t)pt[b * 8 + k] + carry;
+				exp_iv[k] = (uint8_t)sum;
+				carry = sum >> 8;
+			}
+		}
+
+		/* Single-shot 24-byte decrypt */
+		uint8_t dec1[24], iv1[8];
+		memcpy(dec1, ct, 24);
+		memcpy(iv1, init_iv, 8);
+		irdeto_l2b_des_cbc_decrypt(key, iv1, dec1, 24);
+
+		/* Chunked 16 + 8 byte decrypt */
+		uint8_t dec2[24], iv2[8];
+		memcpy(dec2, ct, 24);
+		memcpy(iv2, init_iv, 8);
+		irdeto_l2b_des_cbc_decrypt(key, iv2, dec2, 16);
+		irdeto_l2b_des_cbc_decrypt(key, iv2, dec2 + 16, 8);
+
+		/* Short len < 8 no-op */
+		uint8_t short_buf[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+		uint8_t short_ref[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+		uint8_t short_iv[8];
+		memcpy(short_iv, init_iv, 8);
+		irdeto_l2b_des_cbc_decrypt(key, short_iv, short_buf, 7);
+
+		if(memcmp(dec1, pt, 24) != 0 || memcmp(iv1, exp_iv, 8) != 0 ||
+		   memcmp(dec2, pt, 24) != 0 || memcmp(iv2, exp_iv, 8) != 0 ||
+		   memcmp(short_buf, short_ref, 8) != 0 || memcmp(short_iv, init_iv, 8) != 0)
+		{
+			test_failf("irdeto_l2b_des_cbc_decrypt round-trip or IV update mismatch");
+			failures++;
+		}
+	}
+
+	/* 3. Challenge block framing + 512-bit RSA modexp round-trip (e=7) & edge cases */
+	{
+		uint8_t mod[64], exp_d[64];
+		const uint8_t exp_e[6] = { 0, 0, 0, 0, 0, 7 };
+		const uint8_t signkey[16] = {
+			0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+			0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10
+		};
+		hex_decode("9000000000000000000000000000000000000000000000000cccccccccccce26"
+		           "8000000000000000000000000000000000121fa00ad77d7a3b2b646ed31a34fd", mod, 64);
+		hex_decode("7b6db6db6db6db6db6db6db6db6db6db6db6db6db6db6db6e66666666666678d"
+		           "6db6db6db6db6db6db6db6db6db6db6db6eaf6892ddd46faff844774ef758af7", exp_d, 64);
+
+		uint8_t orig[64], work[64];
+		irdeto_l2b_build_challenge_block(orig, signkey);
+		bool framing_ok = (orig[0] == 0x00 && orig[1] == 0x02 && orig[0x17] == 0x00 &&
+		                   memcmp(orig + 0x18, signkey, 16) == 0);
+		for(int i = 2; i < 0x17 && framing_ok; i++)
+		{
+			if(orig[i] == 0x00)
+				{ framing_ok = false; }
+		}
+		if(!framing_ok)
+			{ test_failf("irdeto_l2b_build_challenge_block framing invalid"); failures++; }
+
+		memcpy(work, orig, 64);
+		int32_t rc_enc = irdeto_l2b_rsa_mod_exp(work, 64, mod, 64, exp_e, sizeof(exp_e));
+		bool changed = (memcmp(work, orig, 64) != 0);
+		int32_t rc_dec = irdeto_l2b_rsa_mod_exp(work, 64, mod, 64, exp_d, sizeof(exp_d));
+		if(!rc_enc || !changed || !rc_dec || memcmp(work, orig, 64) != 0)
+		{
+			test_failf("irdeto_l2b_rsa_mod_exp 512-bit round-trip failed (enc=%d changed=%d dec=%d)",
+					   rc_enc, changed, rc_dec);
+			failures++;
+		}
+
+		/* Zero base -> zero result (exercises result_bytes == 0), small base -> left-padded */
+		uint8_t z[64], two[64], exp128[64];
+		memset(z, 0, sizeof(z));
+		memset(two, 0, sizeof(two)); two[63] = 2;
+		memset(exp128, 0, sizeof(exp128)); exp128[63] = 128;
+		int32_t rc_z = irdeto_l2b_rsa_mod_exp(z, 64, mod, 64, exp_e, sizeof(exp_e));
+		int32_t rc_2 = irdeto_l2b_rsa_mod_exp(two, 64, mod, 64, exp_e, sizeof(exp_e));
+		bool z_all_zero = true;
+		for(int i = 0; i < 64; i++)
+		{
+			if(z[i] != 0)
+				{ z_all_zero = false; }
+		}
+
+		/* Reject base >= modulus and invalid lengths */
+		uint8_t ge_mod[64];
+		memcpy(ge_mod, mod, 64);
+		int32_t rc_ge = irdeto_l2b_rsa_mod_exp(ge_mod, 64, mod, 64, exp_e, sizeof(exp_e));
+		int32_t rc_badlen = irdeto_l2b_rsa_mod_exp(ge_mod, 32, mod, 64, exp_e, sizeof(exp_e));
+		int32_t rc_noexp = irdeto_l2b_rsa_mod_exp(ge_mod, 64, mod, 64, exp_e, 0);
+		if(!rc_z || !z_all_zero || !rc_2 || memcmp(two, exp128, 64) != 0 ||
+		   rc_ge || rc_badlen || rc_noexp)
+		{
+			test_failf("irdeto_l2b_rsa_mod_exp edge case failed (z=%d two=%d ge=%d badlen=%d noexp=%d)",
+					   rc_z, rc_2, rc_ge, rc_badlen, rc_noexp);
+			failures++;
+		}
+	}
+
+	/* 4. 6-round DES CamKey derivation */
+	{
+		uint8_t chal_tail[24], resp_tail[24], cam1[8], cam2[8], cam_flip[8], ref[8];
+		for(int i = 0; i < 24; i++)
+		{
+			chal_tail[i] = (uint8_t)(0x10 + i);
+			resp_tail[i] = (uint8_t)(0xA0 + i);
+		}
+		irdeto_l2b_derive_camkey(cam1, chal_tail, resp_tail);
+		irdeto_l2b_derive_camkey(cam2, chal_tail, resp_tail);
+
+		/* Independent reference calculation */
+		const uint8_t dkey[8] = { 'I', 'r', 'd', 'e', 't', 'o', ' ', '3' };
+		uint8_t k48[48], m[8];
+		memcpy(k48, chal_tail, 24);
+		memcpy(k48 + 24, resp_tail, 24);
+		memcpy(m, dkey, 8);
+		for(int r = 1; r <= 6; r++)
+		{
+			uint8_t *blk = k48 + (r - 1) * 8;
+			des_ecb_decrypt(blk, dkey, 8);
+			for(int i = 0; i < 8; i++)
+			{
+				uint8_t mix = (r % 3 == 0) ? m[i] : k48[r * 8 + i];
+				uint8_t x = mix ^ blk[i];
+				m[i] ^= x;
+				blk[i] = x;
+			}
+		}
+		for(int i = 0; i < 8; i++)
+			{ ref[i] = k48[i + 16] ^ k48[i + 40]; }
+
+		resp_tail[23] ^= 0x01;
+		irdeto_l2b_derive_camkey(cam_flip, chal_tail, resp_tail);
+
+		if(memcmp(cam1, ref, 8) != 0 || memcmp(cam1, cam2, 8) != 0 || memcmp(cam1, cam_flip, 8) == 0)
+		{
+			test_failf("irdeto_l2b_derive_camkey derivation mismatch");
+			failures++;
+		}
+	}
+
+	return failures;
+}
+#endif /* READER_IRDETO */
+
 /* ========================================================================= */
 /*  WebIF security, template & HTTP tests                                    */
 /* ========================================================================= */
@@ -2048,6 +2250,9 @@ int run_all_tests(void)
 #endif
 #ifdef TEST_HAS_BIGNUM
 	failures += run_suite("crypto: Bignum",                run_bn_tests);
+#endif
+#ifdef READER_IRDETO
+	failures += run_suite("crypto: Irdeto L2B",            run_irdeto_l2b_tests);
 #endif
 
 #ifdef WEBIF
