@@ -23,17 +23,17 @@ jobs:
           HOST="git.streamboard.info"
           REPO="common/oscam.git"
           
-          # Name des eigenen Branches schützen, auf dem dieser Workflow liegt
+          # Schützt deinen 'workflow'-Branch vor dem Überschreiben/Löschen
           WORKFLOW_BRANCH="${{ github.ref_name }}"
           
           git remote add upstream "https://${HOST}/${REPO}"
           git fetch upstream --prune --tags
           
-          # 1. Alle aktuellen Branches und Tags 1:1 nach GitHub pushen
+          # Alle Branches & Tags aus streamboard.info nach GitHub spiegeln
           git push origin 'refs/remotes/upstream/*:refs/heads/*' --force
           git push origin --tags --force
           
-          # 2. Veraltete Branches auf GitHub finden und löschen (außer dem Workflow-Branch)
+          # Veraltete Branches löschen (außer 'workflow')
           UPSTREAM_BRANCHES=$(git branch -r | grep 'upstream/' | sed 's|.*upstream/||')
           ORIGIN_BRANCHES=$(git branch -r | grep 'origin/' | grep -v 'origin/HEAD' | sed 's|.*origin/||')
           
