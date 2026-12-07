@@ -1,0 +1,45 @@
+name: mirror gitlab
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: invoke-mirror-gitlab
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Alle Branches und Tags synchronisieren & bereinigen
+        run: |
+          HOST="git.streamboard.info"
+          REPO="common/oscam.git"
+          
+          # Name des eigenen Branches schützen, auf dem dieser Workflow liegt
+          WORKFLOW_BRANCH="${{ github.ref_name }}"
+          
+          git remote add upstream "https://${HOST}/${REPO}"
+          git fetch upstream --prune --tags
+          
+          # 1. Alle aktuellen Branches und Tags 1:1 nach GitHub pushen
+          git push origin 'refs/remotes/upstream/*:refs/heads/*' --force
+          git push origin --tags --force
+          
+          # 2. Veraltete Branches auf GitHub finden und löschen (außer dem Workflow-Branch)
+          UPSTREAM_BRANCHES=$(git branch -r | grep 'upstream/' | sed 's|.*upstream/||')
+          ORIGIN_BRANCHES=$(git branch -r | grep 'origin/' | grep -v 'origin/HEAD' | sed 's|.*origin/||')
+          
+          for branch in $ORIGIN_BRANCHES; do
+            if [ "$branch" != "$WORKFLOW_BRANCH" ] && ! echo "$UPSTREAM_BRANCHES" | grep -qx "$branch"; then
+              echo "Lösche veralteten Branch: $branch"
+              git push origin --delete "$branch"
+            fi
+          done
