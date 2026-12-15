@@ -32,6 +32,9 @@ int32_t check_sct_len(const uint8_t *data, int32_t off)
 
 static void reader_nullcard(struct s_reader *reader)
 {
+	if(reader->csystem && reader->csystem->card_done)
+		{ reader->csystem->card_done(reader); }
+	NULLFREE(reader->csystem_data);
 	reader->csystem_active = false;
 	reader->csystem = NULL;
 	memset(reader->hexserial, 0, sizeof(reader->hexserial));
@@ -291,9 +294,6 @@ int32_t cardreader_do_checkhealth(struct s_reader *reader)
 		{
 			rdr_log(reader, "card ejected");
 			reader_nullcard(reader);
-			if(reader->csystem && reader->csystem->card_done)
-				reader->csystem->card_done(reader);
-			NULLFREE(reader->csystem_data);
 
 			if(cl)
 			{
@@ -466,6 +466,7 @@ bool cardreader_init(struct s_reader *reader)
 
 void cardreader_close(struct s_reader *reader)
 {
+	reader_nullcard(reader);
 	ICC_Async_Close(reader);
 }
 

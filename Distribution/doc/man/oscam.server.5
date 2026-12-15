@@ -189,6 +189,26 @@ set TA1 byte for NDS Videoguard 2 SCs, valid for physical readers only, default:
 1 = force Irdeto SC mode even if RSA key is set for Irdeto tunnled Nagravion SC, default:0
 .RE
 .PP
+\fBl2b_signkey\fP = \fB16-byte hex key\fP
+.RS 3n
+16-byte (32 hex chars) IPRCiLayer handshake signkey; when set, enables Irdeto L2B dynamic CamKey exchange (requires 64-byte \fBrsakey\fP), valid for physical readers only, default:none
+.RE
+.PP
+\fBnuid\fP = \fB8 hexadecimal characters\fP
+.RS 3n
+Four-byte PairingID/NUID used by Nagra Merlin (CAK7) and Irdeto. On Irdeto, sent during initialization to enable pairing and CWPK setup when configured.
+.RE
+.PP
+\fBirdeto_cwekey\fP = \fB32 hexadecimal characters\fP
+.RS 3n
+16-byte Irdeto CWPK key used as two 8-byte DES keys for mode-dependent CW decryption after the session layer. Requires \fBnuid\fP; successful pairing without \fBirdeto_cwekey\fP fails initialization, valid for physical readers only, default:none
+.RE
+.PP
+\fBswapecmreply\fP = \fB0\fP|\fB1\fP
+.RS 3n
+1 = swap the four-byte halves of each control word after paired two-key 3DES decryption (reply mode 2). Default is 0.
+.RE
+.PP
 \fBnagra_read\fP = \fB0\fP|\fB1\fP|\fB2\fP
 .RS 3n
 read Nagravison records (on NCMED SCs only):

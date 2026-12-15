@@ -1708,6 +1708,8 @@ struct s_reader										// contains device info, reader info and card info
 	uint8_t			cak7type;
 	uint8_t			cwpkcaid[2];
 	uint8_t			cwpkcaid_length;
+#endif
+#if defined(READER_IRDETO) || defined(READER_NAGRA_MERLIN)
 	uint8_t			nuid[4];
 	uint8_t			nuid_length;
 #endif
@@ -1717,6 +1719,11 @@ struct s_reader										// contains device info, reader info and card info
 #endif
 #ifdef READER_IRDETO
 	int8_t			force_irdeto;
+	uint8_t			l2b_signkey[16];				// IPRCiLayer handshake signkey (16 bytes); enables L2B dynamic CamKey when set
+	uint8_t			l2b_signkey_length;
+	int8_t			swapecmreply;
+	uint8_t			irdeto_cwekey[16];
+	uint8_t			irdeto_cwekey_length;
 #endif
 #ifdef WITH_CARDREADER
 	uint8_t			boxkey[16];						// n3 boxkey 8 bytes, seca sessionkey 16 bytes, viaccess camid 4 bytes

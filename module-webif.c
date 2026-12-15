@@ -2890,9 +2890,19 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	if(rdr->ecmnotfoundlimit)
 		{ tpl_printf(vars, TPLADD, "ECMNOTFOUNDLIMIT", "%u", rdr->ecmnotfoundlimit); }
 
+#if defined(READER_IRDETO) || defined(READER_NAGRA_MERLIN)
+	for(i = 0; i < rdr->nuid_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "NUID", "%02X", rdr->nuid[i]); }
+#endif
+
 #ifdef READER_IRDETO
-	// Force Irdeto
+	for(i = 0; i < rdr->irdeto_cwekey_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "IRDETOCWEKEY", "%02X", rdr->irdeto_cwekey[i]); }
+	// Force Irdeto / L2B SignKey
 	tpl_addVar(vars, TPLADD, "FORCEIRDETOCHECKED", (rdr->force_irdeto == 1) ? "checked" : "");
+	for(i = 0; i < rdr->l2b_signkey_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "L2BSIGNKEY", "%02X", rdr->l2b_signkey[i]); }
+	tpl_addVar(vars, TPLADD, "SWAPECMREPLYCHECKED", rdr->swapecmreply ? "checked" : "");
 #endif
 
 #ifdef READER_CRYPTOWORKS
@@ -2964,10 +2974,6 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	// mod50 (CAK7)
 	for(i = 0; i < rdr->mod50_length; i++)
 		{ tpl_printf(vars, TPLAPPEND, "MOD50", "%02X", rdr->mod50[i]); }
-
-	// nuid (CAK7)
-	for(i = 0; i < rdr->nuid_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "NUID", "%02X", rdr->nuid[i]); }
 
 	// OTP CSC (CAK7)
 	for(i = 0; i < rdr->otpcsc_length; i++)
