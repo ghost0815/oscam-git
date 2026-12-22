@@ -2893,8 +2893,17 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 		{ tpl_printf(vars, TPLADD, "ECMNOTFOUNDLIMIT", "%u", rdr->ecmnotfoundlimit); }
 
 #ifdef READER_IRDETO
-	// Force Irdeto
+	for(i = 0; i < rdr->cssn_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "CSSN", "%02X", rdr->cssn[i]); }
+	for(i = 0; i < rdr->irdeto_cwekey_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "IRDETOCWEKEY", "%02X", rdr->irdeto_cwekey[i]); }
+	// Force Irdeto / L2B SignKey / L2B DES Key
 	tpl_addVar(vars, TPLADD, "FORCEIRDETOCHECKED", (rdr->force_irdeto == 1) ? "checked" : "");
+	for(i = 0; i < rdr->l2b_signkey_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "L2BSIGNKEY", "%02X", rdr->l2b_signkey[i]); }
+	for(i = 0; i < rdr->l2b_deskey_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "L2BDESKEY", "%02X", rdr->l2b_deskey[i]); }
+	tpl_addVar(vars, TPLADD, "SWAPECMREPLYCHECKED", rdr->swapecmreply ? "checked" : "");
 #endif
 
 #ifdef READER_CRYPTOWORKS
