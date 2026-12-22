@@ -1730,6 +1730,14 @@ struct s_reader										// contains device info, reader info and card info
 	uint8_t			cssn_length;
 	uint8_t			irdeto_cwekey[16];
 	uint8_t			irdeto_cwekey_length;
+	uint8_t			irdeto_modekeys[16];			// External mode-4/mode-6 ECM DES keys
+	uint8_t			irdeto_modekeys_length;
+	uint8_t			irdeto_emmseed[16];			// External EMM key root for CAID 0648/0650
+	uint8_t			irdeto_emmseed_length;
+	uint8_t			irdeto_tweak_key[8];			// External 8-byte DES key to decrypt CAM EMM 0x1D mode/tweak keys
+	uint8_t			irdeto_tweak_key_length;
+	uint8_t			irdeto_t14_camkeydata[64];		// External T14 defaults CamKeyData command body
+	uint8_t			irdeto_t14_camkeydata_length;
 #endif
 #ifdef WITH_CARDREADER
 	uint8_t			boxkey[16];						// n3 boxkey 8 bytes, seca sessionkey 16 bytes, viaccess camid 4 bytes

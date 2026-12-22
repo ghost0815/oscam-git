@@ -1408,6 +1408,10 @@ static const struct config_list reader_opts[] =
 	DEF_OPT_INT8("swapecmreply"                   , OFS(swapecmreply),                    0),
 	DEF_OPT_FUNC_X("cssn"                         , OFS(cssn),                            param_fn, SIZEOF(cssn) ^ (OFS(cssn_length) - OFS(cssn)) << 8),
 	DEF_OPT_FUNC_X("irdeto_cwekey"                , OFS(irdeto_cwekey),                   param_fn, SIZEOF(irdeto_cwekey) ^ (OFS(irdeto_cwekey_length) - OFS(irdeto_cwekey)) << 8),
+	DEF_OPT_FUNC_X("irdeto_modekeys"              , OFS(irdeto_modekeys),                 param_fn, SIZEOF(irdeto_modekeys) ^ (OFS(irdeto_modekeys_length) - OFS(irdeto_modekeys)) << 8),
+	DEF_OPT_FUNC_X("irdeto_emmseed"               , OFS(irdeto_emmseed),                  param_fn, SIZEOF(irdeto_emmseed) ^ (OFS(irdeto_emmseed_length) - OFS(irdeto_emmseed)) << 8),
+	DEF_OPT_FUNC_X("irdeto_tweak_key"             , OFS(irdeto_tweak_key),                param_fn, SIZEOF(irdeto_tweak_key) ^ (OFS(irdeto_tweak_key_length) - OFS(irdeto_tweak_key)) << 8),
+	DEF_OPT_FUNC_X("irdeto_t14_camkeydata"        , OFS(irdeto_t14_camkeydata),           param_fn, SIZEOF(irdeto_t14_camkeydata) ^ (OFS(irdeto_t14_camkeydata_length) - OFS(irdeto_t14_camkeydata)) << 8),
 	DEF_OPT_FUNC_X("l2b_signkey"                  , OFS(l2b_signkey),                     param_fn, SIZEOF(l2b_signkey) ^ (OFS(l2b_signkey_length) - OFS(l2b_signkey)) << 8),
 	DEF_OPT_FUNC_X("l2b_deskey"                   , OFS(l2b_deskey),                      param_fn, SIZEOF(l2b_deskey) ^ (OFS(l2b_deskey_length) - OFS(l2b_deskey)) << 8),
 #endif
@@ -1520,7 +1524,7 @@ static bool reader_check_setting(const struct config_list *UNUSED(clist), void *
 	static const char *hw_only_settings[] =
 	{
 		"readnano", "resetcycle", "smargopatch", "autospeed", "sc8in1_dtrrts_patch", "boxid","fix07",
-		"fix9993", "rsakey", "deskey", "card_startdate_basemonth", "card_startdate_baseyear", "card_expiredate_basemonth", "card_expiredate_baseyear", "ins7e", "ins42", "ins7e11", "ins2e06", "k1_generic", "k1_unique", "force_irdeto", "boxkey", "l2b_signkey", "l2b_deskey", "swapecmreply", "cssn", "irdeto_cwekey",
+		"fix9993", "rsakey", "deskey", "card_startdate_basemonth", "card_startdate_baseyear", "card_expiredate_basemonth", "card_expiredate_baseyear", "ins7e", "ins42", "ins7e11", "ins2e06", "k1_generic", "k1_unique", "force_irdeto", "boxkey", "l2b_signkey", "l2b_deskey", "swapecmreply", "cssn", "irdeto_cwekey", "irdeto_modekeys", "irdeto_emmseed", "irdeto_tweak_key", "irdeto_t14_camkeydata",
 		"atr", "detect", "nagra_read", "mhz", "cardmhz", "readtiers", "read_old_classes", "use_gpio", "needsglobalfirst",
 #ifdef READER_NAGRA_MERLIN
 		"mod1", "idird", "cmd0eprov", "mod2", "key3588", "key3460", "key3310", "data50", "mod50", "nuid", "forcepair", "otpcsc", "otacsc", "cwpkcaid", "headermode", "cwekey0", "cwekey1", "cwekey2", "cwekey3", "cwekey4", "cwekey5", "cwekey6", "cwekey7", "cwekey8", "cwekey9", "cwekey10", "cwekey11", "cwekey12", "cwekey13", "cwekey14", "cwekey15", "cwekey16",

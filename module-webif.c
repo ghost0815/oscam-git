@@ -2899,6 +2899,14 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 		{ tpl_printf(vars, TPLAPPEND, "CSSN", "%02X", rdr->cssn[i]); }
 	for(i = 0; i < rdr->irdeto_cwekey_length; i++)
 		{ tpl_printf(vars, TPLAPPEND, "IRDETOCWEKEY", "%02X", rdr->irdeto_cwekey[i]); }
+	for(i = 0; i < rdr->irdeto_modekeys_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "IRDETOMODEKEYS", "%02X", rdr->irdeto_modekeys[i]); }
+	for(i = 0; i < rdr->irdeto_emmseed_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "IRDETOEMMSEED", "%02X", rdr->irdeto_emmseed[i]); }
+	for(i = 0; i < rdr->irdeto_tweak_key_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "IRDETOTWEAKKEY", "%02X", rdr->irdeto_tweak_key[i]); }
+	for(i = 0; i < rdr->irdeto_t14_camkeydata_length; i++)
+		{ tpl_printf(vars, TPLAPPEND, "IRDETOT14CAMKEYDATA", "%02X", rdr->irdeto_t14_camkeydata[i]); }
 	// Force Irdeto / L2B SignKey / L2B DES Key
 	tpl_addVar(vars, TPLADD, "FORCEIRDETOCHECKED", (rdr->force_irdeto == 1) ? "checked" : "");
 	for(i = 0; i < rdr->l2b_signkey_length; i++)

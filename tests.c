@@ -716,7 +716,7 @@ static void chk_reader_capture_stderr(const char *token, const char *value,
 									  struct s_reader *rdr, char *errbuf, size_t errbuf_sz)
 {
 	char tok_buf[64];
-	char val_buf[128];
+	char val_buf[256];
 	int pipefd[2] = { -1, -1 };
 	int saved_stderr = -1;
 
@@ -891,6 +891,89 @@ static int run_reader_config_tests(void)
 		failures++;
 	}
 
+	/* irdeto_modekeys, irdeto_emmseed, irdeto_tweak_key, irdeto_t14_camkeydata: valid, reject + redaction, clear */
+	{
+		static const struct {
+			const char *name;
+			size_t buf_ofs;
+			size_t len_ofs;
+			uint8_t byte_len;
+			const char *valid_in;
+			const char *valid_hex;
+			const char *short_in;
+			const char *bad_hex_in;
+			const char *leak_probe;
+		} key_cases[] = {
+			{
+				"irdeto_modekeys", offsetof(struct s_reader, irdeto_modekeys),
+				offsetof(struct s_reader, irdeto_modekeys_length), 16,
+				"aabbccddeeff00112233445566778899", "AABBCCDDEEFF00112233445566778899",
+				"aabbccddeeff0011", "aabbccddeeff0011223344556677889Z", "aabbccddeeff"
+			},
+			{
+				"irdeto_emmseed", offsetof(struct s_reader, irdeto_emmseed),
+				offsetof(struct s_reader, irdeto_emmseed_length), 16,
+				"00112233445566778899aabbccddeeff", "00112233445566778899AABBCCDDEEFF",
+				"0011223344556677", "00112233445566778899aabbccddeeGZ", "001122334455"
+			},
+			{
+				"irdeto_tweak_key", offsetof(struct s_reader, irdeto_tweak_key),
+				offsetof(struct s_reader, irdeto_tweak_key_length), 8,
+				"9988776655443322", "9988776655443322",
+				"99887766", "998877665544332Z", "99887766"
+			},
+			{
+				"irdeto_t14_camkeydata", offsetof(struct s_reader, irdeto_t14_camkeydata),
+				offsetof(struct s_reader, irdeto_t14_camkeydata_length), 64,
+				"0123456789abcdef1122334455667788fedcba98765432109988776655443322aabbccddeeff0011223344556677889900112233445566778899aabbccddeeff",
+				"0123456789ABCDEF1122334455667788FEDCBA98765432109988776655443322AABBCCDDEEFF0011223344556677889900112233445566778899AABBCCDDEEFF",
+				"0123456789abcdef1122334455667788",
+				"0123456789abcdef1122334455667788fedcba98765432109988776655443322aabbccddeeff0011223344556677889900112233445566778899aabbccddeeGZ",
+				"0123456789abcdef"
+			},
+		};
+		for(size_t i = 0; i < ARRAY_SIZE(key_cases); i++)
+		{
+			uint8_t *buf = (uint8_t *)&rdr + key_cases[i].buf_ofs;
+			uint8_t *len = (uint8_t *)&rdr + key_cases[i].len_ofs;
+
+			chk_reader_capture_stderr(key_cases[i].name, key_cases[i].valid_in, &rdr, errbuf, sizeof(errbuf));
+			if(*len != key_cases[i].byte_len ||
+			   !hex_equal(buf, key_cases[i].byte_len, key_cases[i].valid_hex) || errbuf[0] != '\0')
+			{
+				test_failf("%s valid parse failed (len=%u err='%s')", key_cases[i].name, *len, errbuf);
+				failures++;
+			}
+
+			chk_reader_capture_stderr(key_cases[i].name, key_cases[i].short_in, &rdr, errbuf, sizeof(errbuf));
+			if(*len != 0 || !buf_is_zero(buf, key_cases[i].byte_len) ||
+			   strstr(errbuf, "parse error") == NULL || strstr(errbuf, key_cases[i].leak_probe) != NULL)
+			{
+				test_failf("%s short-length reject/redaction failed (len=%u err='%s')",
+						   key_cases[i].name, *len, errbuf);
+				failures++;
+			}
+
+			chk_reader_capture_stderr(key_cases[i].name, key_cases[i].valid_in, &rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr(key_cases[i].name, key_cases[i].bad_hex_in, &rdr, errbuf, sizeof(errbuf));
+			if(*len != 0 || !buf_is_zero(buf, key_cases[i].byte_len) ||
+			   strstr(errbuf, "parse error") == NULL || strstr(errbuf, key_cases[i].leak_probe) != NULL)
+			{
+				test_failf("%s invalid-hex reject/redaction failed (len=%u err='%s')",
+						   key_cases[i].name, *len, errbuf);
+				failures++;
+			}
+
+			chk_reader_capture_stderr(key_cases[i].name, key_cases[i].valid_in, &rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr(key_cases[i].name, "", &rdr, errbuf, sizeof(errbuf));
+			if(*len != 0 || !buf_is_zero(buf, key_cases[i].byte_len) || errbuf[0] != '\0')
+			{
+				test_failf("%s empty clear failed (len=%u err='%s')", key_cases[i].name, *len, errbuf);
+				failures++;
+			}
+		}
+	}
+
 	/* l2b_signkey: valid + invalid-hex redaction */
 	chk_reader_capture_stderr("l2b_signkey", "ffeeddccbbaa99887766554433221100", &rdr, errbuf, sizeof(errbuf));
 	if(rdr.l2b_signkey_length != 16 ||
@@ -984,6 +1067,10 @@ static int run_reader_config_tests(void)
 #ifdef READER_IRDETO
 			chk_reader_capture_stderr("cssn", "cafebabe", &hw_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("irdeto_cwekey", "0123456789abcdef0123456789abcdef", &hw_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_modekeys", "aabbccddeeff00112233445566778899", &hw_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_emmseed", "00112233445566778899aabbccddeeff", &hw_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_tweak_key", "9988776655443322", &hw_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_t14_camkeydata", "0123456789abcdef1122334455667788fedcba98765432109988776655443322aabbccddeeff0011223344556677889900112233445566778899aabbccddeeff", &hw_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("l2b_signkey", "ffeeddccbbaa99887766554433221100", &hw_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("l2b_deskey", "1122334455667788", &hw_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("swapecmreply", "1", &hw_rdr, errbuf, sizeof(errbuf));
@@ -999,6 +1086,10 @@ static int run_reader_config_tests(void)
 #ifdef READER_IRDETO
 			chk_reader_capture_stderr("cssn", "87654321", &proxy_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("irdeto_cwekey", "0123456789abcdef0123456789abcdef", &proxy_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_modekeys", "aabbccddeeff00112233445566778899", &proxy_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_emmseed", "00112233445566778899aabbccddeeff", &proxy_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_tweak_key", "9988776655443322", &proxy_rdr, errbuf, sizeof(errbuf));
+			chk_reader_capture_stderr("irdeto_t14_camkeydata", "0123456789abcdef1122334455667788fedcba98765432109988776655443322aabbccddeeff0011223344556677889900112233445566778899aabbccddeeff", &proxy_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("l2b_signkey", "ffeeddccbbaa99887766554433221100", &proxy_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("l2b_deskey", "1122334455667788", &proxy_rdr, errbuf, sizeof(errbuf));
 			chk_reader_capture_stderr("swapecmreply", "1", &proxy_rdr, errbuf, sizeof(errbuf));
@@ -1060,6 +1151,14 @@ static int run_reader_config_tests(void)
 							   !strstr(hw_sec, "CAFEBABE") ||
 							   !strstr(hw_sec, "irdeto_cwekey") ||
 							   !strstr(hw_sec, "0123456789ABCDEF0123456789ABCDEF") ||
+							   !strstr(hw_sec, "irdeto_modekeys") ||
+							   !strstr(hw_sec, "AABBCCDDEEFF00112233445566778899") ||
+							   !strstr(hw_sec, "irdeto_emmseed") ||
+							   !strstr(hw_sec, "00112233445566778899AABBCCDDEEFF") ||
+							   !strstr(hw_sec, "irdeto_tweak_key") ||
+							   !strstr(hw_sec, "9988776655443322") ||
+							   !strstr(hw_sec, "irdeto_t14_camkeydata") ||
+							   !strstr(hw_sec, "0123456789ABCDEF1122334455667788FEDCBA98765432109988776655443322AABBCCDDEEFF0011223344556677889900112233445566778899AABBCCDDEEFF") ||
 							   !strstr(hw_sec, "l2b_signkey") ||
 							   !strstr(hw_sec, "FFEEDDCCBBAA99887766554433221100") ||
 							   !strstr(hw_sec, "l2b_deskey") ||
@@ -1071,6 +1170,10 @@ static int run_reader_config_tests(void)
 							}
 							if(strstr(proxy_sec, "cssn") ||
 							   strstr(proxy_sec, "irdeto_cwekey") ||
+							   strstr(proxy_sec, "irdeto_modekeys") ||
+							   strstr(proxy_sec, "irdeto_emmseed") ||
+							   strstr(proxy_sec, "irdeto_tweak_key") ||
+							   strstr(proxy_sec, "irdeto_t14_camkeydata") ||
 							   strstr(proxy_sec, "l2b_signkey") ||
 							   strstr(proxy_sec, "l2b_deskey") ||
 							   strstr(proxy_sec, "swapecmreply"))
