@@ -486,11 +486,19 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 			}
 		}
 
+		EMM_PACKET reader_ep_copy;
+		EMM_PACKET *reader_ep = ep;
+
 		if(csystem && csystem->do_emm_reassembly)
 		{
 			if(assemble)
 			{
-				if(!csystem->do_emm_reassembly(aureader, client, ep))
+				if(csystem->emm_reassembly_per_reader)
+				{
+					memcpy(&reader_ep_copy, ep, sizeof(EMM_PACKET));
+					reader_ep = &reader_ep_copy;
+				}
+				if(!csystem->do_emm_reassembly(aureader, client, reader_ep))
 					{ continue; } // skip this reader
 			}
 			else
@@ -499,74 +507,74 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 			}
 		}
 
-		rdr_log_dbg_sensitive(aureader, D_EMM, "emmtype %s. Reader serial {%s}.", typtext[ep->type],
+		rdr_log_dbg_sensitive(aureader, D_EMM, "emmtype %s. Reader serial {%s}.", typtext[reader_ep->type],
 								cs_hexdump(0, aureader->hexserial, 8, tmp, sizeof(tmp)));
 		rdr_log_dbg_sensitive(aureader, D_EMM, "emm UA/SA: {%s}.",
-								cs_hexdump(0, ep->hexserial, 8, tmp, sizeof(tmp)));
+								cs_hexdump(0, reader_ep->hexserial, 8, tmp, sizeof(tmp)));
 
 		client->last = time(NULL);
 
 		int32_t is_blocked = 0;
 
 #ifdef READER_VIDEOGUARD
-		if (aureader->fix_07 == 1 && ep->type == UNIQUE)
+		if (aureader->fix_07 == 1 && reader_ep->type == UNIQUE)
 		{
-			if((caid == 0x098D || caid == 0x098C) && ep->emm[1] == 0x70 && (ep->emm[8] * 0x100 + ep->emm[9] != 0x200))
+			if((caid == 0x098D || caid == 0x098C) && reader_ep->emm[1] == 0x70 && (reader_ep->emm[8] * 0x100 + reader_ep->emm[9] != 0x200))
 			{
-				rdr_log(aureader,"emmtype 0x%04X marked as unknown for caid 0x%04X", (ep->emm[8] * 0x100 + ep->emm[9]),caid);
-				ep->type = UNKNOWN;
+				rdr_log(aureader,"emmtype 0x%04X marked as unknown for caid 0x%04X", (reader_ep->emm[8] * 0x100 + reader_ep->emm[9]),caid);
+				reader_ep->type = UNKNOWN;
 			}
 
-			if((caid == 0x098D || caid == 0x098C) && ep->emm[1] == 0 && (ep->emm[4] * 0x100 + ep->emm[5] != 0x200))
+			if((caid == 0x098D || caid == 0x098C) && reader_ep->emm[1] == 0 && (reader_ep->emm[4] * 0x100 + reader_ep->emm[5] != 0x200))
 			{
-				rdr_log(aureader,"emmtype 0x%04X marked as unknown for caid 0x%04X", (ep->emm[4] * 0x100 + ep->emm[5]),caid);
-				ep->type = UNKNOWN;
+				rdr_log(aureader,"emmtype 0x%04X marked as unknown for caid 0x%04X", (reader_ep->emm[4] * 0x100 + reader_ep->emm[5]),caid);
+				reader_ep->type = UNKNOWN;
 			}
 
-			if(caid == 0x09AF && ep->emm[1] == 0x70 && ep->emm[11] != 2)
+			if(caid == 0x09AF && reader_ep->emm[1] == 0x70 && reader_ep->emm[11] != 2)
 			{
-				rdr_log(aureader,"emmtype 0x%02X marked as unknown for caid 0x%04X", ep->emm[11],caid);
-				ep->type = UNKNOWN;
+				rdr_log(aureader,"emmtype 0x%02X marked as unknown for caid 0x%04X", reader_ep->emm[11],caid);
+				reader_ep->type = UNKNOWN;
 			}
 
-			if(caid == 0x09AF && ep->emm[1] == 0 && ep->emm[7] != 2)
+			if(caid == 0x09AF && reader_ep->emm[1] == 0 && reader_ep->emm[7] != 2)
 			{
-				rdr_log(aureader,"emmtype 0x%02X marked as unknown for caid 0x%04X", ep->emm[7],caid);
-				ep->type = UNKNOWN;
+				rdr_log(aureader,"emmtype 0x%02X marked as unknown for caid 0x%04X", reader_ep->emm[7],caid);
+				reader_ep->type = UNKNOWN;
 			}
 		}
 #endif
 
 #ifdef READER_CRYPTOWORKS
-		if ((ep->type == GLOBAL) && ((caid == 0x0D96) || (caid == 0x0D98)) && ((aureader->blockemm & EMM_GLOBAL) != EMM_GLOBAL) && ((aureader->blockemm & EMM_SHARED) != EMM_SHARED) && (aureader->needsglobalfirst == 1))
+		if ((reader_ep->type == GLOBAL) && ((caid == 0x0D96) || (caid == 0x0D98)) && ((aureader->blockemm & EMM_GLOBAL) != EMM_GLOBAL) && ((aureader->blockemm & EMM_SHARED) != EMM_SHARED) && (aureader->needsglobalfirst == 1))
 		{
 			// save global EMM
 			cs_log_dbg(D_EMM,"save global EMM for caid 0x%04X",caid);
-			ep->client = client;
-			memcpy(aureader->last_g_emm, ep, sizeof(EMM_PACKET));
+			reader_ep->client = client;
+			memcpy(aureader->last_g_emm, reader_ep, sizeof(EMM_PACKET));
 			aureader->last_g_emm_valid = true;
 
 #ifdef WEBIF
-			aureader->emmblocked[ep->type]++;
-			aureader->webif_emmblocked[ep->type]++;
-			is_blocked = aureader->emmblocked[ep->type];
+			aureader->emmblocked[reader_ep->type]++;
+			aureader->webif_emmblocked[reader_ep->type]++;
+			is_blocked = aureader->emmblocked[reader_ep->type];
 #endif
 
 			if(aureader->logemm & 0x08)
 			{
 				rdr_log(aureader, "%s emmtype=%s, len=%d (hex: 0x%02X), idx=0, cnt=%d: blocked & saved (0 ms)",
 						client->account->usr,
-						typtext[ep->type],
-						SCT_LEN(ep->emm)-3,
-						SCT_LEN(ep->emm)-3,
+						typtext[reader_ep->type],
+						SCT_LEN(reader_ep->emm)-3,
+						SCT_LEN(reader_ep->emm)-3,
 						is_blocked);
 			}
-			saveemm(aureader, ep, "blocked & saved");
+			saveemm(aureader, reader_ep, "blocked & saved");
 			continue;
 		}
 #endif
 
-		switch(ep->type)
+		switch(reader_ep->type)
 		{
 			case UNKNOWN:
 				is_blocked = (aureader->blockemm & EMM_UNKNOWN) == EMM_UNKNOWN;
@@ -586,14 +594,14 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 		}
 
 		// if not already blocked we check for block by len
-		if(!is_blocked) { is_blocked = cs_emmlen_is_blocked(aureader, SCT_LEN(ep->emm)-3) ; }
+		if(!is_blocked) { is_blocked = cs_emmlen_is_blocked(aureader, SCT_LEN(reader_ep->emm)-3) ; }
 
 		if(is_blocked != 0)
 		{
 #ifdef WEBIF
-			aureader->emmblocked[ep->type]++;
-			aureader->webif_emmblocked[ep->type]++;
-			is_blocked = aureader->emmblocked[ep->type];
+			aureader->emmblocked[reader_ep->type]++;
+			aureader->webif_emmblocked[reader_ep->type]++;
+			is_blocked = aureader->emmblocked[reader_ep->type];
 #endif
 			/* we have to write the log for blocked EMM here because
 			 this EMM never reach the reader module where the rest
@@ -602,12 +610,12 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 			{
 				rdr_log(aureader, "%s emmtype=%s, len=%d (hex: 0x%02X), idx=0, cnt=%d: blocked (0 ms)",
 						client->account->usr,
-						typtext[ep->type],
-						SCT_LEN(ep->emm)-3,
-						SCT_LEN(ep->emm)-3,
+						typtext[reader_ep->type],
+						SCT_LEN(reader_ep->emm)-3,
+						SCT_LEN(reader_ep->emm)-3,
 						is_blocked);
 			}
-			saveemm(aureader, ep, "blocked");
+			saveemm(aureader, reader_ep, "blocked");
 			continue;
 		}
 
@@ -618,31 +626,32 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 			{ client->account->emmok++; }
 		first_client->emmok++;
 
-		ep->client = client;
+		reader_ep->client = client;
 
 
 		if(aureader->cachemm && !(caid_is_irdeto(caid) || caid_is_videoguard(caid))) // Check emmcache early:
 		{
 			uint8_t md5tmp[MD5_DIGEST_LENGTH];
 
-			MD5(ep->emm, SCT_LEN(ep->emm), md5tmp);
+			MD5(reader_ep->emm, SCT_LEN(reader_ep->emm), md5tmp);
 
 			struct s_emmcache *emmcache = find_emm_cache(md5tmp); // check emm cache
-			if(emmcache && !lastseendone)
+			if(emmcache && (reader_ep != ep || !lastseendone))
 			{
 				cs_ftime(&emmcache->lastseen);
-				lastseendone = true; // in case several aureaders, only do lastseen once!
+				if(reader_ep == ep)
+					{ lastseendone = true; } // in case several aureaders share the same packet, only do lastseen once!
 			}
 
-			struct s_emmstat *emmstat = get_emm_stat(aureader, md5tmp, ep->type);
+			struct s_emmstat *emmstat = get_emm_stat(aureader, md5tmp, reader_ep->type);
 			if(emmstat)
 			{
 				rdr_log_dbg(aureader, D_EMM, "emm count %d rewrite %d", emmstat->count, aureader->rewritemm);
 
 				if(emmstat->count >= aureader->rewritemm)
 				{
-					reader_log_emm(aureader, ep, emmstat->count, 2, NULL);
-					saveemm(aureader, ep, "emmcache");
+					reader_log_emm(aureader, reader_ep, emmstat->count, 2, NULL);
+					saveemm(aureader, reader_ep, "emmcache");
 					continue; // found emm match needs no further handling, proceed with next reader!
 				}
 			}
@@ -653,7 +662,7 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 		if(cs_malloc(&emm_pack, sizeof(EMM_PACKET)))
 		{
 #ifdef READER_CRYPTOWORKS
-			if ((ep->type == SHARED) && ((caid == 0x0D96) || (caid == 0x0D98)) && (aureader->last_g_emm_valid == true) && (aureader->needsglobalfirst == 1))
+			if ((reader_ep->type == SHARED) && ((caid == 0x0D96) || (caid == 0x0D98)) && (aureader->last_g_emm_valid == true) && (aureader->needsglobalfirst == 1))
 			{
 				EMM_PACKET *emm_pack_global;
 				if(cs_malloc(&emm_pack_global, sizeof(EMM_PACKET)))
@@ -667,9 +676,9 @@ void do_emm(struct s_client *client, EMM_PACKET *ep)
 			}
 #endif
 			rdr_log_dbg(aureader, D_EMM, "emm is being sent to reader");
-			memcpy(emm_pack, ep, sizeof(EMM_PACKET));
+			memcpy(emm_pack, reader_ep, sizeof(EMM_PACKET));
 			add_job(aureader->client, ACTION_READER_EMM, emm_pack, sizeof(EMM_PACKET));
-			saveemm(aureader, ep, "written");
+			saveemm(aureader, reader_ep, "written");
 		}
 
 	} // done with this reader, process next reader!

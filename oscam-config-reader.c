@@ -409,221 +409,150 @@ static void rsakey_fn(const char *token, char *value, void *setting, FILE *f)
 		{ fprintf_conf(f, "rsakey", "\n"); }
 }
 
-static void tiger_rsakey_fn(const char *token, char *value, void *setting, FILE *f)
+#ifdef READER_NAGRA
+pthread_mutex_t tiger_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void tiger_hex_param_fn(const char *token, char *value, struct s_reader *rdr,
+                               const char *opt_name, uint8_t *dst,
+                               uint8_t *dst_len8, uint16_t *dst_len16,
+                               uint16_t expected_bytes, FILE *f)
 {
-	struct s_reader *rdr = setting;
 	if(value)
 	{
-		int32_t len = cs_strlen(value);
-		if(len != 192)  // 96 bytes * 2 hex chars
+		uint8_t tmp[1024];
+		uint16_t new_len = 0;
+		int32_t hex_len = cs_strlen(value);
+
+		memset(tmp, 0, expected_bytes);
+		if(hex_len == (int32_t)expected_bytes * 2)
 		{
-			rdr->rsa_mod_tiger_length = 0;
-			memset(rdr->rsa_mod_tiger, 0, 96);
-		}
-		else
-		{
-			if(key_atob_l(value, rdr->rsa_mod_tiger, len))
+			if(key_atob_l(value, tmp, hex_len))
 			{
-				fprintf(stderr, "reader tiger_rsakey parse error, %s=%s\n", token, value);
-				rdr->rsa_mod_tiger_length = 0;
-				memset(rdr->rsa_mod_tiger, 0, sizeof(rdr->rsa_mod_tiger));
+				fprintf(stderr, "reader %s parse error, %s=%s\n", opt_name, token, value);
+				memset(tmp, 0, expected_bytes);
 			}
 			else
 			{
-				rdr->rsa_mod_tiger_length = len/2;
+				new_len = expected_bytes;
 			}
 		}
+
+		pthread_mutex_lock(&tiger_cfg_lock);
+		uint16_t old_len = dst_len16 ? *dst_len16 : *dst_len8;
+		if(new_len != old_len || (new_len > 0 && memcmp(dst, tmp, new_len) != 0))
+		{
+			memcpy(dst, tmp, expected_bytes);
+			if(dst_len16)
+				{ *dst_len16 = new_len; }
+			else
+				{ *dst_len8 = (uint8_t)new_len; }
+			uint32_t next_gen = __atomic_load_n(&rdr->tiger_cfg_gen, __ATOMIC_RELAXED) + 1;
+			__atomic_store_n(&rdr->tiger_cfg_gen, next_gen, __ATOMIC_RELEASE);
+		}
+		pthread_mutex_unlock(&tiger_cfg_lock);
 		return;
 	}
-	int32_t len = rdr->rsa_mod_tiger_length;
-	if(len > 0)
+
+	uint8_t snap[1024];
+	uint16_t snap_len;
+	pthread_mutex_lock(&tiger_cfg_lock);
+	snap_len = dst_len16 ? *dst_len16 : *dst_len8;
+	if(snap_len > expected_bytes) { snap_len = expected_bytes; }
+	if(snap_len > 0) { memcpy(snap, dst, snap_len); }
+	pthread_mutex_unlock(&tiger_cfg_lock);
+
+	if(snap_len > 0)
 	{
-		char tmp[len * 2 + 1];
-		fprintf_conf(f, "tiger_rsakey", "%s\n", cs_hexdump(0, rdr->rsa_mod_tiger, len, tmp, sizeof(tmp)));
+		char tmp[snap_len * 2 + 1];
+		fprintf_conf(f, opt_name, "%s\n", cs_hexdump(0, snap, snap_len, tmp, sizeof(tmp)));
 	}
 	else if(cfg.http_full_cfg)
-		{ fprintf_conf(f, "tiger_rsakey", "\n"); }
+		{ fprintf_conf(f, opt_name, "\n"); }
+}
+
+static void tiger_rsakey_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	struct s_reader *rdr = setting;
+	tiger_hex_param_fn(token, value, rdr, "tiger_rsakey",
+	                   rdr->rsa_mod_tiger, &rdr->rsa_mod_tiger_length, NULL, 96, f);
 }
 
 static void tiger_round_keys_fn(const char *token, char *value, void *setting, FILE *f)
 {
 	struct s_reader *rdr = setting;
-	if(value)
-	{
-		int32_t len = cs_strlen(value);
-		if(len != 192)  // 96 bytes * 2 hex chars
-		{
-			rdr->tiger_round_keys_length = 0;
-			memset(rdr->tiger_round_keys, 0, 96);
-		}
-		else
-		{
-			if(key_atob_l(value, rdr->tiger_round_keys, len))
-			{
-				fprintf(stderr, "reader tiger_round_keys parse error, %s=%s\n", token, value);
-				rdr->tiger_round_keys_length = 0;
-				memset(rdr->tiger_round_keys, 0, sizeof(rdr->tiger_round_keys));
-			}
-			else
-			{
-				rdr->tiger_round_keys_length = len/2;
-			}
-		}
-		return;
-	}
-	int32_t len = rdr->tiger_round_keys_length;
-	if(len > 0)
-	{
-		char tmp[len * 2 + 1];
-		fprintf_conf(f, "tiger_round_keys", "%s\n", cs_hexdump(0, rdr->tiger_round_keys, len, tmp, sizeof(tmp)));
-	}
-	else if(cfg.http_full_cfg)
-		{ fprintf_conf(f, "tiger_round_keys", "\n"); }
+	tiger_hex_param_fn(token, value, rdr, "tiger_round_keys",
+	                   rdr->tiger_round_keys, &rdr->tiger_round_keys_length, NULL, 96, f);
 }
 
 static void tiger_t0_fn(const char *token, char *value, void *setting, FILE *f)
 {
 	struct s_reader *rdr = setting;
-	if(value)
-	{
-		int32_t len = cs_strlen(value);
-		if(len != 2048)  // 1024 bytes * 2 hex chars
-		{
-			rdr->tiger_t0_length = 0;
-			memset(rdr->tiger_t0, 0, 1024);
-		}
-		else
-		{
-			if(key_atob_l(value, rdr->tiger_t0, len))
-			{
-				fprintf(stderr, "reader tiger_t0 parse error, %s=%s\n", token, value);
-				rdr->tiger_t0_length = 0;
-				memset(rdr->tiger_t0, 0, sizeof(rdr->tiger_t0));
-			}
-			else
-			{
-				rdr->tiger_t0_length = len/2;
-			}
-		}
-		return;
-	}
-	int32_t len = rdr->tiger_t0_length;
-	if(len > 0)
-	{
-		char tmp[len * 2 + 1];
-		fprintf_conf(f, "tiger_t0", "%s\n", cs_hexdump(0, rdr->tiger_t0, len, tmp, sizeof(tmp)));
-	}
-	else if(cfg.http_full_cfg)
-		{ fprintf_conf(f, "tiger_t0", "\n"); }
+	tiger_hex_param_fn(token, value, rdr, "tiger_t0",
+	                   rdr->tiger_t0, NULL, &rdr->tiger_t0_length, 1024, f);
 }
 
 static void tiger_t1_fn(const char *token, char *value, void *setting, FILE *f)
 {
 	struct s_reader *rdr = setting;
-	if(value)
-	{
-		int32_t len = cs_strlen(value);
-		if(len != 2048)  // 1024 bytes * 2 hex chars
-		{
-			rdr->tiger_t1_length = 0;
-			memset(rdr->tiger_t1, 0, 1024);
-		}
-		else
-		{
-			if(key_atob_l(value, rdr->tiger_t1, len))
-			{
-				fprintf(stderr, "reader tiger_t1 parse error, %s=%s\n", token, value);
-				rdr->tiger_t1_length = 0;
-				memset(rdr->tiger_t1, 0, sizeof(rdr->tiger_t1));
-			}
-			else
-			{
-				rdr->tiger_t1_length = len/2;
-			}
-		}
-		return;
-	}
-	int32_t len = rdr->tiger_t1_length;
-	if(len > 0)
-	{
-		char tmp[len * 2 + 1];
-		fprintf_conf(f, "tiger_t1", "%s\n", cs_hexdump(0, rdr->tiger_t1, len, tmp, sizeof(tmp)));
-	}
-	else if(cfg.http_full_cfg)
-		{ fprintf_conf(f, "tiger_t1", "\n"); }
+	tiger_hex_param_fn(token, value, rdr, "tiger_t1",
+	                   rdr->tiger_t1, NULL, &rdr->tiger_t1_length, 1024, f);
 }
 
 static void tiger_t2_fn(const char *token, char *value, void *setting, FILE *f)
 {
 	struct s_reader *rdr = setting;
-	if(value)
-	{
-		int32_t len = cs_strlen(value);
-		if(len != 2048)  // 1024 bytes * 2 hex chars
-		{
-			rdr->tiger_t2_length = 0;
-			memset(rdr->tiger_t2, 0, 1024);
-		}
-		else
-		{
-			if(key_atob_l(value, rdr->tiger_t2, len))
-			{
-				fprintf(stderr, "reader tiger_t2 parse error, %s=%s\n", token, value);
-				rdr->tiger_t2_length = 0;
-				memset(rdr->tiger_t2, 0, sizeof(rdr->tiger_t2));
-			}
-			else
-			{
-				rdr->tiger_t2_length = len/2;
-			}
-		}
-		return;
-	}
-	int32_t len = rdr->tiger_t2_length;
-	if(len > 0)
-	{
-		char tmp[len * 2 + 1];
-		fprintf_conf(f, "tiger_t2", "%s\n", cs_hexdump(0, rdr->tiger_t2, len, tmp, sizeof(tmp)));
-	}
-	else if(cfg.http_full_cfg)
-		{ fprintf_conf(f, "tiger_t2", "\n"); }
+	tiger_hex_param_fn(token, value, rdr, "tiger_t2",
+	                   rdr->tiger_t2, NULL, &rdr->tiger_t2_length, 1024, f);
 }
 
 static void tiger_t3_fn(const char *token, char *value, void *setting, FILE *f)
 {
 	struct s_reader *rdr = setting;
+	tiger_hex_param_fn(token, value, rdr, "tiger_t3",
+	                   rdr->tiger_t3, NULL, &rdr->tiger_t3_length, 1024, f);
+}
+
+static void tiger_emm_reassembly_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	struct s_reader *rdr = setting;
+	(void)token;
 	if(value)
 	{
-		int32_t len = cs_strlen(value);
-		if(len != 2048)  // 1024 bytes * 2 hex chars
+		int8_t new_val = strToIntVal(value, 0) ? 1 : 0;
+		pthread_mutex_lock(&tiger_cfg_lock);
+		int8_t old_val = __atomic_load_n(&rdr->tiger_emm_reassembly, __ATOMIC_RELAXED);
+		if(new_val != old_val)
 		{
-			rdr->tiger_t3_length = 0;
-			memset(rdr->tiger_t3, 0, 1024);
+			__atomic_store_n(&rdr->tiger_emm_reassembly, new_val, __ATOMIC_RELEASE);
+			uint32_t next_gen = __atomic_load_n(&rdr->tiger_cfg_gen, __ATOMIC_RELAXED) + 1;
+			__atomic_store_n(&rdr->tiger_cfg_gen, next_gen, __ATOMIC_RELEASE);
 		}
-		else
-		{
-			if(key_atob_l(value, rdr->tiger_t3, len))
-			{
-				fprintf(stderr, "reader tiger_t3 parse error, %s=%s\n", token, value);
-				rdr->tiger_t3_length = 0;
-				memset(rdr->tiger_t3, 0, sizeof(rdr->tiger_t3));
-			}
-			else
-			{
-				rdr->tiger_t3_length = len/2;
-			}
-		}
+		pthread_mutex_unlock(&tiger_cfg_lock);
 		return;
 	}
-	int32_t len = rdr->tiger_t3_length;
-	if(len > 0)
-	{
-		char tmp[len * 2 + 1];
-		fprintf_conf(f, "tiger_t3", "%s\n", cs_hexdump(0, rdr->tiger_t3, len, tmp, sizeof(tmp)));
-	}
-	else if(cfg.http_full_cfg)
-		{ fprintf_conf(f, "tiger_t3", "\n"); }
+	int8_t val = __atomic_load_n(&rdr->tiger_emm_reassembly, __ATOMIC_ACQUIRE);
+	if(val != 0 || cfg.http_full_cfg)
+		{ fprintf_conf(f, "tiger_emm_reassembly", "%d\n", val); }
 }
+
+static void tiger_save_emm_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	struct s_reader *rdr = setting;
+	(void)token;
+	if(value)
+	{
+		int32_t parsed = strToIntVal(value, 1);
+		int8_t new_val = (parsed >= 0 && parsed <= 2) ? (int8_t)parsed : 1;
+		pthread_mutex_lock(&tiger_cfg_lock);
+		__atomic_store_n(&rdr->tiger_save_emm, new_val, __ATOMIC_RELEASE);
+		pthread_mutex_unlock(&tiger_cfg_lock);
+		return;
+	}
+	int8_t val = __atomic_load_n(&rdr->tiger_save_emm, __ATOMIC_ACQUIRE);
+	if(val != 1 || cfg.http_full_cfg)
+		{ fprintf_conf(f, "tiger_save_emm", "%d\n", val); }
+}
+#endif
 
 static void deskey_fn(const char *token, char *value, void *setting, FILE *f)
 {
@@ -1552,14 +1481,6 @@ static const struct config_list reader_opts[] =
 #ifdef WITH_CARDREADER
 	DEF_OPT_FUNC("boxkey"                         , 0,                                    boxkey_fn),
 	DEF_OPT_FUNC("rsakey"                         , 0,                                    rsakey_fn),
-	DEF_OPT_FUNC("tiger_rsakey"                   , 0,                                    tiger_rsakey_fn),
-	DEF_OPT_INT8("tiger_emm_reassembly"           , OFS(tiger_emm_reassembly),            0),
-	DEF_OPT_INT8("tiger_save_emm"                 , OFS(tiger_save_emm),                  1),
-	DEF_OPT_FUNC("tiger_round_keys"               , 0,                                    tiger_round_keys_fn),
-	DEF_OPT_FUNC("tiger_t0"                       , 0,                                    tiger_t0_fn),
-	DEF_OPT_FUNC("tiger_t1"                       , 0,                                    tiger_t1_fn),
-	DEF_OPT_FUNC("tiger_t2"                       , 0,                                    tiger_t2_fn),
-	DEF_OPT_FUNC("tiger_t3"                       , 0,                                    tiger_t3_fn),
 	DEF_OPT_FUNC("cwpkkey"                        , 0,                                    cwpkkey_fn),
 	DEF_OPT_FUNC("deskey"                         , 0,                                    deskey_fn),
 #endif
@@ -1605,6 +1526,14 @@ static const struct config_list reader_opts[] =
 #if defined(READER_NAGRA)
 	DEF_OPT_FUNC_X("cak63nuid"                    , OFS(cak63nuid),                       param_fn, SIZEOF(cak63nuid) ^ (OFS(cak63nuid_length) - OFS(cak63nuid)) << 8),
 	DEF_OPT_FUNC_X("cak63cwekey"                  , OFS(cak63cwekey),                     param_fn, SIZEOF(cak63cwekey) ^ (OFS(cak63cwekey_length) - OFS(cak63cwekey)) << 8),
+	DEF_OPT_FUNC("tiger_rsakey"                   , 0,                                    tiger_rsakey_fn),
+	DEF_OPT_FUNC("tiger_emm_reassembly"           , 0,                                    tiger_emm_reassembly_fn),
+	DEF_OPT_FUNC("tiger_save_emm"                 , 0,                                    tiger_save_emm_fn),
+	DEF_OPT_FUNC("tiger_round_keys"               , 0,                                    tiger_round_keys_fn),
+	DEF_OPT_FUNC("tiger_t0"                       , 0,                                    tiger_t0_fn),
+	DEF_OPT_FUNC("tiger_t1"                       , 0,                                    tiger_t1_fn),
+	DEF_OPT_FUNC("tiger_t2"                       , 0,                                    tiger_t2_fn),
+	DEF_OPT_FUNC("tiger_t3"                       , 0,                                    tiger_t3_fn),
 #endif
 #if defined(READER_VIDEOGUARD)
 	DEF_OPT_INT8("ndsversion"                     , OFS(ndsversion),                      0),
@@ -1848,6 +1777,11 @@ void chk_reader(char *token, char *value, struct s_reader *rdr)
 void reader_set_defaults(struct s_reader *rdr)
 {
 	config_list_set_defaults(reader_opts, rdr);
+#ifdef READER_NAGRA
+	pthread_mutex_lock(&tiger_cfg_lock);
+	__atomic_store_n(&rdr->tiger_save_emm, 1, __ATOMIC_RELEASE);
+	pthread_mutex_unlock(&tiger_cfg_lock);
+#endif
 }
 
 static int32_t free_reader_list(LLIST **list)

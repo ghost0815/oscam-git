@@ -10,14 +10,53 @@
 #include "oscam-chk.h"
 #include "oscam-config.h"
 
-struct tiger_cipher
+#define TIGER_EMM_FRAG_MIN       52
+#define TIGER_EMM_RSA_INPUT_LEN  343
+#define TIGER_EMM_ASSEMBLED_MIN  (32 + TIGER_EMM_RSA_INPUT_LEN)
+#define TIGER_EMM_ASSEMBLED_MAX  1024
+#define TIGER_EMM_FINAL_LEN      355
+#define TIGER_EMM_HDR_LEN        12
+#define TIGER_EMM_TRIM_HDR_LEN   5
+#define TIGER_EMM_TRIM_MAX       150
+#define TIGER_EMM_TIMEOUT_MS     30000
+
+/*
+ * Tiger EMM reassembly ownership & lock hierarchy:
+ * - tiger_cfg_lock (oscam-config-reader.c): serializes reads/writes of reader->tiger_*
+ *   configuration arrays/lengths and bumps reader->tiger_cfg_gen on changes.
+ * - tiger_state_lock: protects reader->tiger_state pointer, tiger_state->refcount, and
+ *   tiger_state->provid updates (provid_gen tracks live provider changes).
+ * - st->save_lock: serializes per-reader *_stb_emm.log writes and last_emm cache updates;
+ *   destroyed only when st->refcount reaches 0. Lock order is save_lock -> tiger_state_lock;
+ *   tiger_cfg_lock and tiger_bn_lock are never nested with other Tiger locks.
+ * - tiger_bn_lock (!WITH_LIBCRYPTO): serializes concurrent Tiger RSA calls against
+ *   bundled cscrypt/mem.c CRYPTO_malloc()'s unsynchronized static allow_customize write
+ *   (scoped to this path; unrelated bignum callers remain outside this lock).
+ */
+static uint64_t tiger_next_session_id = 0;
+static pthread_mutex_t tiger_state_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifndef WITH_LIBCRYPTO
+static pthread_mutex_t tiger_bn_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+struct tiger_state
 {
 	uint32_t round_keys[24];
 	uint32_t t0[256];
 	uint32_t t1[256];
 	uint32_t t2[256];
 	uint32_t t3[256];
-	int8_t initialized;
+	uint8_t rsa_mod[96];
+	uint8_t provid[2];
+	char reader_label[64];
+	uint64_t session_id;
+	uint32_t cfg_gen;
+	uint32_t provid_gen;
+	uint32_t refcount;
+	int8_t cfg_dirty_logged;
+	pthread_mutex_t save_lock;
+	uint8_t last_emm[MAX_EMM_SIZE];
+	int32_t last_emm_len;
 };
 struct nagra_data
 {
@@ -35,13 +74,6 @@ struct nagra_data
 	uint8_t signature[8];
 	uint8_t ird_info;
 	uint8_t cam_state[3];
-
-	uint8_t rsa_mod_tiger[96];
-	uint8_t emm_fragments[3][512];
-	uint16_t emm_frag_len[3];
-	uint8_t emm_frag_mask;
-
-	struct tiger_cipher tiger;
 };
 
 // Card Status checks
@@ -209,16 +241,203 @@ static void Signature(uint8_t *sig, const uint8_t *vkey, const uint8_t *msg, int
 }
 
 static void nagra2_post_process(struct s_reader *reader);
-static void init_tiger_tables(struct s_reader *reader, struct nagra_data *csystem_data);
+static void bytes_to_u32_array_be(const uint8_t *src, uint32_t *dst, int32_t count);
 
-static inline int32_t tiger_params_configured(struct s_reader *reader)
+static struct tiger_state *tiger_state_acquire(struct s_reader *reader)
+{
+	struct tiger_state *st;
+	if(!reader)
+		{ return NULL; }
+	pthread_mutex_lock(&tiger_state_lock);
+	st = reader->tiger_state;
+	if(st)
+		{ st->refcount++; }
+	pthread_mutex_unlock(&tiger_state_lock);
+	return st;
+}
+
+static void tiger_state_put(struct tiger_state *st)
+{
+	int32_t destroy = 0;
+	if(!st)
+		{ return; }
+	pthread_mutex_lock(&tiger_state_lock);
+	if(st->refcount > 0)
+		{ st->refcount--; }
+	destroy = (st->refcount == 0);
+	pthread_mutex_unlock(&tiger_state_lock);
+	if(destroy)
+	{
+		pthread_mutex_destroy(&st->save_lock);
+		free(st);
+	}
+}
+
+static void tiger_state_replace(struct s_reader *reader, struct tiger_state *new_st)
+{
+	struct tiger_state *old_st;
+	if(!reader)
+	{
+		tiger_state_put(new_st);
+		return;
+	}
+	pthread_mutex_lock(&tiger_state_lock);
+	old_st = reader->tiger_state;
+	reader->tiger_state = new_st;
+	pthread_mutex_unlock(&tiger_state_lock);
+	tiger_state_put(old_st);
+}
+
+static int32_t tiger_state_is_current(struct s_reader *reader, const struct tiger_state *st)
+{
+	int32_t current;
+	if(!reader || !st)
+		{ return 0; }
+	pthread_mutex_lock(&tiger_state_lock);
+	current = (reader->tiger_state == st);
+	pthread_mutex_unlock(&tiger_state_lock);
+	return current;
+}
+
+static int32_t tiger_state_still_valid(struct s_reader *reader, const struct tiger_state *st,
+                                       uint32_t expected_provid_gen)
+{
+	if(!tiger_state_is_current(reader, st))
+		{ return 0; }
+	if(!__atomic_load_n(&reader->tiger_emm_reassembly, __ATOMIC_ACQUIRE))
+		{ return 0; }
+	if(__atomic_load_n(&reader->tiger_cfg_gen, __ATOMIC_ACQUIRE) != st->cfg_gen)
+		{ return 0; }
+	if(__atomic_load_n(&st->provid_gen, __ATOMIC_ACQUIRE) != expected_provid_gen)
+		{ return 0; }
+	return 1;
+}
+
+static int32_t tiger_state_get_provid_if_valid(struct s_reader *reader, const struct tiger_state *st,
+                                               uint32_t expected_provid_gen, uint8_t provid_out[2])
+{
+	int32_t valid = 0;
+	if(!reader || !st)
+		{ return 0; }
+	pthread_mutex_lock(&tiger_state_lock);
+	if(reader->tiger_state == st &&
+	   __atomic_load_n(&reader->tiger_emm_reassembly, __ATOMIC_ACQUIRE) &&
+	   __atomic_load_n(&reader->tiger_cfg_gen, __ATOMIC_ACQUIRE) == st->cfg_gen &&
+	   __atomic_load_n(&st->provid_gen, __ATOMIC_ACQUIRE) == expected_provid_gen)
+	{
+		memcpy(provid_out, st->provid, 2);
+		valid = 1;
+	}
+	pthread_mutex_unlock(&tiger_state_lock);
+	return valid;
+}
+
+static void tiger_state_sync_provid(struct s_reader *reader)
+{
+	if(!reader)
+		{ return; }
+	pthread_mutex_lock(&tiger_state_lock);
+	if(reader->tiger_state &&
+	   memcmp(reader->tiger_state->provid, reader->prid[0] + 2, 2) != 0)
+	{
+		memcpy(reader->tiger_state->provid, reader->prid[0] + 2, 2);
+		__atomic_add_fetch(&reader->tiger_state->provid_gen, 1, __ATOMIC_RELEASE);
+	}
+	pthread_mutex_unlock(&tiger_state_lock);
+}
+
+static void nagra2_card_done(struct s_reader *reader)
+{
+	tiger_state_replace(reader, NULL);
+}
+
+/* Must be called with tiger_cfg_lock held */
+static inline int32_t tiger_params_configured_locked(struct s_reader *reader)
 {
 	return (reader->rsa_mod_tiger_length == 96 &&
+	    array_has_nonzero_byte(reader->rsa_mod_tiger, 96) &&
 	    reader->tiger_round_keys_length == 96 &&
 	    reader->tiger_t0_length == 1024 &&
 	    reader->tiger_t1_length == 1024 &&
 	    reader->tiger_t2_length == 1024 &&
 	    reader->tiger_t3_length == 1024);
+}
+
+static struct tiger_state *tiger_state_create_from_reader(struct s_reader *reader)
+{
+	struct tiger_state *st = NULL;
+	uint8_t rsa_mod[96];
+	uint8_t rk[96];
+	uint8_t t0[1024], t1[1024], t2[1024], t3[1024];
+	int8_t enabled;
+	int32_t configured = 0;
+	int32_t has_any_param = 0;
+	uint32_t cfg_gen = 0;
+
+	pthread_mutex_lock(&tiger_cfg_lock);
+	enabled = __atomic_load_n(&reader->tiger_emm_reassembly, __ATOMIC_RELAXED);
+	if(enabled)
+	{
+		configured = tiger_params_configured_locked(reader);
+		if(configured)
+		{
+			memcpy(rsa_mod, reader->rsa_mod_tiger, 96);
+			memcpy(rk, reader->tiger_round_keys, 96);
+			memcpy(t0, reader->tiger_t0, 1024);
+			memcpy(t1, reader->tiger_t1, 1024);
+			memcpy(t2, reader->tiger_t2, 1024);
+			memcpy(t3, reader->tiger_t3, 1024);
+			cfg_gen = __atomic_load_n(&reader->tiger_cfg_gen, __ATOMIC_RELAXED);
+		}
+	}
+	else
+	{
+		has_any_param = (reader->rsa_mod_tiger_length > 0 ||
+		                 reader->tiger_round_keys_length > 0 ||
+		                 reader->tiger_t0_length > 0 ||
+		                 reader->tiger_t1_length > 0 ||
+		                 reader->tiger_t2_length > 0 ||
+		                 reader->tiger_t3_length > 0);
+	}
+	pthread_mutex_unlock(&tiger_cfg_lock);
+
+	if(!enabled)
+	{
+		if(has_any_param)
+		{
+			rdr_log(reader, "Tiger EMM parameters configured, but tiger_emm_reassembly is disabled (set tiger_emm_reassembly = 1 to enable)");
+		}
+		return NULL;
+	}
+
+	if(!configured)
+	{
+		rdr_log(reader, "Tiger EMM reassembly disabled: missing or invalid parameters (need RSA=96 non-zero, RoundKeys=96, T0/T1/T2/T3=1024)");
+		return NULL;
+	}
+
+	if(!cs_malloc(&st, sizeof(*st)))
+		{ return NULL; }
+
+	if(pthread_mutex_init(&st->save_lock, NULL) != 0)
+	{
+		free(st);
+		return NULL;
+	}
+
+	memcpy(st->rsa_mod, rsa_mod, 96);
+	memcpy(st->provid, reader->prid[0] + 2, 2);
+	bytes_to_u32_array_be(rk, st->round_keys, 24);
+	bytes_to_u32_array_be(t0, st->t0, 256);
+	bytes_to_u32_array_be(t1, st->t1, 256);
+	bytes_to_u32_array_be(t2, st->t2, 256);
+	bytes_to_u32_array_be(t3, st->t3, 256);
+	snprintf(st->reader_label, sizeof(st->reader_label), "%s", reader->label);
+	st->cfg_gen = cfg_gen;
+	st->session_id = __atomic_add_fetch(&tiger_next_session_id, 1, __ATOMIC_RELAXED);
+	st->refcount = 1;
+	rdr_log(reader, "Tiger EMM reassembly enabled (all parameters configured)");
+	return st;
 }
 
 static inline uint32_t mask32(uint32_t val)
@@ -443,25 +662,29 @@ static void decrypt_nagra_sha1(uint8_t *buffer, int32_t len)
 	}
 }
 
-static int32_t decrypt_payload_rsa_tiger(struct s_reader *reader, uint8_t *payload_enc, uint8_t *payload_out)
+static int32_t decrypt_payload_rsa_tiger(struct s_reader *reader, const struct tiger_state *st,
+                                         const uint8_t *payload_enc, uint8_t *payload_out)
 {
-	if(reader->rsa_mod_tiger_length != 96)
+	if(!st || !array_has_nonzero_byte((uint8_t *)st->rsa_mod, 96))
 	{
-		rdr_log_dbg(reader, D_READER, "ERROR: Tiger RSA module not configured or wrong size (%d)",
-		    		reader->rsa_mod_tiger_length);
-		return ERROR;
-	}
-
-	if(!reader->rsa_mod_tiger[0] && !reader->rsa_mod_tiger[95])
-	{
-		rdr_log_dbg(reader, D_READER, "ERROR: Tiger RSA module is empty");
+		rdr_log_dbg(reader, D_READER, "ERROR: Tiger RSA modulus not configured or empty");
 		return ERROR;
 	}
 
 	uint8_t vFixed[] = {0, 1, 2, 3};
 	uint8_t plaintext_rsa[96];
 
+#ifndef WITH_LIBCRYPTO
+	pthread_mutex_lock(&tiger_bn_lock);
+#endif
 	BN_CTX *ctx = BN_CTX_new();
+	if(!ctx)
+	{
+#ifndef WITH_LIBCRYPTO
+		pthread_mutex_unlock(&tiger_bn_lock);
+#endif
+		return ERROR;
+	}
 #ifdef WITH_LIBCRYPTO
 	BN_CTX_start(ctx);
 #endif
@@ -470,16 +693,33 @@ static int32_t decrypt_payload_rsa_tiger(struct s_reader *reader, uint8_t *paylo
 	BIGNUM *bnCT = BN_CTX_get(ctx);
 	BIGNUM *bnPT = BN_CTX_get(ctx);
 
-	BN_bin2bn(reader->rsa_mod_tiger, 96, bnN);
-	BN_bin2bn(vFixed + 3, 1, bnE);
-	BN_bin2bn(payload_enc, 96, bnCT);
-	BN_mod_exp(bnPT, bnCT, bnE, bnN, ctx);
-
-	memset(plaintext_rsa, 0, 96);
-	BN_bn2bin(bnPT, plaintext_rsa + (96 - BN_num_bytes(bnPT)));
+	int32_t ok = 0;
+	if(bnN && bnE && bnCT && bnPT &&
+	   BN_bin2bn(st->rsa_mod, 96, bnN) &&
+	   BN_bin2bn(vFixed + 3, 1, bnE) &&
+	   BN_bin2bn(payload_enc, 96, bnCT) &&
+	   BN_mod_exp(bnPT, bnCT, bnE, bnN, ctx))
+	{
+		int32_t pt_len = BN_num_bytes(bnPT);
+		if(pt_len >= 0 && pt_len <= 96)
+		{
+			memset(plaintext_rsa, 0, 96);
+			BN_bn2bin(bnPT, plaintext_rsa + (96 - pt_len));
+			ok = 1;
+		}
+	}
 
 	BN_CTX_end(ctx);
 	BN_CTX_free(ctx);
+#ifndef WITH_LIBCRYPTO
+	pthread_mutex_unlock(&tiger_bn_lock);
+#endif
+
+	if(!ok)
+	{
+		rdr_log_dbg(reader, D_READER, "ERROR: Tiger RSA modular exponentiation failed");
+		return ERROR;
+	}
 
 	memcpy(payload_out, plaintext_rsa + 20, 76);
 	memcpy(payload_out + 76, payload_enc + 96, 247);
@@ -489,75 +729,123 @@ static int32_t decrypt_payload_rsa_tiger(struct s_reader *reader, uint8_t *paylo
 	return OK;
 }
 
-static void save_tiger_emm(struct s_reader *reader, EMM_PACKET *ep, uint8_t *emm_buffer)
+static void save_tiger_emm(struct s_reader *reader, struct tiger_state *st,
+                           uint32_t expected_provid_gen, const uint8_t *emm_data, int32_t emm_len)
 {
 	FILE *fp_log;
 	char token_log[256];
+	char tmp_log[272];
 	char filename[80];
-	char *tmp2;
-	uint8_t emm_complete[512];
-	int32_t emm_complete_len;
+	char *tmp2 = NULL;
 
-	static uint8_t last_emm_cache[512];
-	static int32_t last_emm_len = 0;
-	static int first_run = 1;
-
-	uint8_t emm_header[] = {0x82, 0x70, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x00};
-	memcpy(emm_complete, emm_header, sizeof(emm_header));
-	memcpy(emm_complete + 8, ep->emm + 8, 4);
-
-	memcpy(emm_complete + 12, emm_buffer + 99, 133);
-	emm_complete_len = 8 + 4 + 133;
+	if(!reader || !st || !emm_data || emm_len <= 0 || emm_len > MAX_EMM_SIZE)
+		{ return; }
 
 	// tiger_save_emm: 0=never save, 1=save only when changed (default), 2=save always
-	if(reader->tiger_save_emm == 0)
+	int8_t save_mode = __atomic_load_n(&reader->tiger_save_emm, __ATOMIC_ACQUIRE);
+	if(save_mode == 0)
 	{
 		rdr_log_dbg(reader, D_READER, "Tiger EMM saving disabled");
 		return;
 	}
-	else if(reader->tiger_save_emm == 1)
+	if(save_mode != 1 && save_mode != 2)
 	{
-		if(!first_run && last_emm_len == emm_complete_len &&
-			memcmp(last_emm_cache, emm_complete, emm_complete_len) == 0)
-		{
-			rdr_log_dbg(reader, D_READER, "Tiger EMM unchanged, skipping write");
-			return;
-		}
+		rdr_log_dbg(reader, D_READER, "Invalid Tiger EMM save mode (%d), skipping write", save_mode);
+		return;
 	}
-	// tiger_save_emm == 2: save always (no check needed)
-	snprintf(filename, sizeof(filename), "%s_stb_emm.log", reader->label);
-	if(!cfg.emmlogdir)
+
+	pthread_mutex_lock(&st->save_lock);
+
+	if(!tiger_state_still_valid(reader, st, expected_provid_gen))
+	{
+		rdr_log_dbg(reader, D_READER, "Tiger session no longer active; skipping EMM save");
+		pthread_mutex_unlock(&st->save_lock);
+		return;
+	}
+
+	save_mode = __atomic_load_n(&reader->tiger_save_emm, __ATOMIC_ACQUIRE);
+	if(save_mode != 1 && save_mode != 2)
+	{
+		rdr_log_dbg(reader, D_READER, "Tiger EMM saving disabled or invalid mode (%d)", save_mode);
+		pthread_mutex_unlock(&st->save_lock);
+		return;
+	}
+
+	if(save_mode == 1 &&
+	   st->last_emm_len == emm_len &&
+	   memcmp(st->last_emm, emm_data, emm_len) == 0)
+	{
+		rdr_log_dbg(reader, D_READER, "Tiger EMM unchanged, skipping write");
+		pthread_mutex_unlock(&st->save_lock);
+		return;
+	}
+
+	if(!cs_malloc(&tmp2, (size_t)emm_len * 2 + 1))
+	{
+		pthread_mutex_unlock(&st->save_lock);
+		return;
+	}
+
+	snprintf(filename, sizeof(filename), "%s_stb_emm.log", st->reader_label);
+	if(!cfg.emmlogdir || cfg.emmlogdir[0] == '\0')
 	{
 		get_config_filename(token_log, sizeof(token_log), filename);
 	}
 	else
 	{
-		const char *slash = "/";
-		if(cfg.emmlogdir[cs_strlen(cfg.emmlogdir) - 1] == '/') { slash = ""; }
+		size_t dir_len = cs_strlen(cfg.emmlogdir);
+		const char *slash = (cfg.emmlogdir[dir_len - 1] == '/') ? "" : "/";
 		snprintf(token_log, sizeof(token_log), "%s%s%s", cfg.emmlogdir, slash, filename);
 	}
 
-	fp_log = fopen(token_log, "w");
-
-	if(!fp_log)
+	/* mkstemp() creates the file with owner-only (0600) permissions intentionally. */
+	snprintf(tmp_log, sizeof(tmp_log), "%s.tmp.XXXXXX", token_log);
+	int tmp_fd = mkstemp(tmp_log);
+	if(tmp_fd < 0)
 	{
-		rdr_log(reader, "ERROR: Cannot open file '%s' (errno=%d: %s)", token_log, errno, strerror(errno));
+		rdr_log(reader, "ERROR: Cannot create temp file '%s' (errno=%d: %s)", tmp_log, errno, strerror(errno));
+		NULLFREE(tmp2);
+		pthread_mutex_unlock(&st->save_lock);
 		return;
 	}
 
-	if(cs_malloc(&tmp2, emm_complete_len * 2 + 1))
+	fp_log = fdopen(tmp_fd, "w");
+	if(!fp_log)
 	{
-		fprintf(fp_log, "%s\n", cs_hexdump(0, emm_complete, emm_complete_len, tmp2, emm_complete_len * 2 + 1));
+		rdr_log(reader, "ERROR: Cannot open temp file '%s' (errno=%d: %s)", tmp_log, errno, strerror(errno));
+		close(tmp_fd);
+		unlink(tmp_log);
 		NULLFREE(tmp2);
+		pthread_mutex_unlock(&st->save_lock);
+		return;
 	}
 
-	fclose(fp_log);
+	int write_ok = (fprintf(fp_log, "%s\n", cs_hexdump(0, emm_data, emm_len, tmp2, emm_len * 2 + 1)) >= 0);
+	NULLFREE(tmp2);
 
-	memcpy(last_emm_cache, emm_complete, emm_complete_len);
-	last_emm_len = emm_complete_len;
-	first_run = 0;
+	int close_ok = (fclose(fp_log) == 0);
+	if(!write_ok || !close_ok)
+	{
+		rdr_log(reader, "ERROR: Failed writing Tiger EMM to '%s' (errno=%d: %s)", tmp_log, errno, strerror(errno));
+		unlink(tmp_log);
+		pthread_mutex_unlock(&st->save_lock);
+		return;
+	}
 
-	rdr_log_dbg(reader, D_READER, "Tiger EMM (%d bytes) saved to: %s", emm_complete_len, token_log);
+	if(rename(tmp_log, token_log) != 0)
+	{
+		rdr_log(reader, "ERROR: Failed replacing Tiger EMM file '%s' (errno=%d: %s)", token_log, errno, strerror(errno));
+		unlink(tmp_log);
+		pthread_mutex_unlock(&st->save_lock);
+		return;
+	}
+
+	memcpy(st->last_emm, emm_data, emm_len);
+	st->last_emm_len = emm_len;
+
+	pthread_mutex_unlock(&st->save_lock);
+
+	rdr_log_dbg(reader, D_READER, "Tiger EMM (%d bytes) saved to: %s", emm_len, token_log);
 }
 
 static int32_t CamStateRequest(struct s_reader *reader)
@@ -726,7 +1014,7 @@ static int32_t NegotiateSessionKey_Tiger(struct s_reader *reader)
 		return OK;
 	}
 
-	rdr_log(reader, "Negotiate sessionkey was not successful! Please check tiger rsa key");
+	rdr_log(reader, "Negotiate sessionkey was not successful! Please check rsakey");
 	return ERROR;
 }
 
@@ -935,7 +1223,7 @@ static void decryptDT08(struct s_reader *reader, uint8_t *cta_res)
 		rdr_log_dbg(reader, D_READER, "RSA Error in dt08 decrypt");
 	}
 	ReverseMem(static_dt08 + 1, 64);
-	BN_bin2bn(reader->rsa_mod, 64, bn_mod); // rsa module
+	BN_bin2bn(reader->rsa_mod, 64, bn_mod); // rsa modulus
 	BN_bin2bn(vFixed + 3, 1, bn_exp); // exponent
 	BN_bin2bn(static_dt08 + 1, 64, bn_data);
 	BN_mod_exp(bn_res, bn_data, bn_exp, bn_mod, ctx);
@@ -1037,6 +1325,7 @@ static int32_t ParseDataType(struct s_reader *reader, uint8_t dt, uint8_t *cta_r
 			reader->prid[0][1] = 0;
 			reader->prid[0][2] = cta_res[7];
 			reader->prid[0][3] = cta_res[8];
+			tiger_state_sync_provid(reader);
 
 			// provider 3411, 0401 needs cw swap
 			if(((cta_res[7] == 0x34) && (cta_res[8] == 0x11)) || ((cta_res[7] == 0x04) && (cta_res[8] == 0x01)))
@@ -1144,6 +1433,7 @@ static int32_t nagra2_card_init(struct s_reader *reader, ATR *newatr)
 	memset(reader->hexserial, 0, 8);
 
 	cs_clear_entitlement(reader); // reset the entitlements
+	tiger_state_replace(reader, NULL);
 
 	if(memcmp(atr + 11, "DNASP240", 8) == 0 || memcmp(atr + 11, "DNASP241", 8) == 0)
 	{
@@ -1189,16 +1479,6 @@ static int32_t nagra2_card_init(struct s_reader *reader, ATR *newatr)
 
 		struct nagra_data *csystem_data = reader->csystem_data;
 		csystem_data->is_pure_nagra = is_pure_nagra;
-		csystem_data->tiger.initialized = 0;  // Not a Tiger card
-
-		memset(csystem_data->rsa_mod_tiger, 0, 96);
-		if(reader->rsa_mod_tiger_length == 96)
-		{
-			memcpy(csystem_data->rsa_mod_tiger, reader->rsa_mod_tiger, 96);
-		}
-		memset(csystem_data->emm_fragments, 0, sizeof(csystem_data->emm_fragments));
-		memset(csystem_data->emm_frag_len, 0, sizeof(csystem_data->emm_frag_len));
-		csystem_data->emm_frag_mask = 0;
 
 		if(!do_cmd(reader, 0x10, 0x02, 0x90, 0x11, 0, cta_res, &cta_lr))
 		{
@@ -1287,30 +1567,6 @@ static int32_t nagra2_card_init(struct s_reader *reader, ATR *newatr)
 	csystem_data->is_pure_nagra = is_pure_nagra;
 	csystem_data->is_tiger = is_tiger;
 	csystem_data->is_n3_na = is_n3_na;
-	// Initialize Tiger RSA module
-	memset(csystem_data->rsa_mod_tiger, 0, 96);
-	if(reader->rsa_mod_tiger_length == 96)
-	{
-		memcpy(csystem_data->rsa_mod_tiger, reader->rsa_mod_tiger, 96);
-	}
-
-	// Initialize Tiger cipher tables from config (if all parameters present)
-	csystem_data->tiger.initialized = 0;
-	if(tiger_params_configured(reader))
-	{
-		rdr_log_dbg(reader, D_READER, "Initializing Tiger cipher tables from config...");
-		init_tiger_tables(reader, csystem_data);
-		csystem_data->tiger.initialized = 1;
-		rdr_log(reader, "Tiger EMM reassembly enabled (all parameters configured)");
-	}
-	else if(is_tiger)
-	{
-		rdr_log(reader, "Tiger EMM reassembly disabled: missing parameters (need RSA=96, RoundKeys=96, T0/T1/T2/T3=1024)");
-	}
-
-	memset(csystem_data->emm_fragments, 0, sizeof(csystem_data->emm_fragments));
-	memset(csystem_data->emm_frag_len, 0, sizeof(csystem_data->emm_frag_len));
-	csystem_data->emm_frag_mask = 0;
 
 	reader->nprov = 1;
 
@@ -1361,6 +1617,12 @@ static int32_t nagra2_card_init(struct s_reader *reader, ATR *newatr)
 		rdr_log_dbg(reader, D_READER, "NegotiateSessionKey failed");
 		return ERROR;
 	}
+
+	if(csystem_data->is_tiger)
+	{
+		tiger_state_replace(reader, tiger_state_create_from_reader(reader));
+	}
+
 	rdr_log(reader, "ready for requests");
 	return OK;
 }
@@ -1900,79 +2162,134 @@ static void bytes_to_u32_array_be(const uint8_t *src, uint32_t *dst, int32_t cou
 	int32_t i;
 	for(i = 0; i < count; i++)
 	{
-		dst[i] = (src[i*4] << 24) |
-		        (src[i*4+1] << 16) |
-		        (src[i*4+2] << 8) |
-		        (src[i*4+3]);
+		dst[i] = ((uint32_t)src[i * 4] << 24) |
+		         ((uint32_t)src[i * 4 + 1] << 16) |
+		         ((uint32_t)src[i * 4 + 2] << 8) |
+		         ((uint32_t)src[i * 4 + 3]);
 	}
 }
 
-static void init_tiger_tables(struct s_reader *reader, struct nagra_data *csystem_data)
+static void tiger_slot_clear(struct tiger_emm_slot *slot)
 {
-	if(reader->tiger_round_keys_length == 96)
+	memset(slot, 0, sizeof(*slot));
+}
+
+static int32_t tiger_slot_expired(struct tiger_emm_slot *slot, struct timeb *now)
+{
+	if(!slot->session_id || !slot->emm_frag_mask)
+		{ return 0; }
+	int64_t gone = comp_timeb(now, &slot->first_update);
+	return (gone < 0 || gone > TIGER_EMM_TIMEOUT_MS);
+}
+
+static void tiger_invalidate_session(struct s_client *client, uint64_t session_id)
+{
+	if(!client || !client->tiger_rass || !session_id)
+		{ return; }
+	int32_t i;
+	for(i = 0; i < TIGER_EMM_MAX_SLOTS; i++)
 	{
-		bytes_to_u32_array_be(reader->tiger_round_keys, csystem_data->tiger.round_keys, 24);
-		rdr_log_dbg(reader, D_READER, "Tiger round_keys loaded: %d bytes -> %d uint32_t",
-		            reader->tiger_round_keys_length, 24);
+		if(client->tiger_rass->slots[i].session_id == session_id)
+		{
+			tiger_slot_clear(&client->tiger_rass->slots[i]);
+		}
+	}
+}
+
+static struct tiger_emm_slot *tiger_get_slot(struct tiger_emm_rass *rass, uint64_t session_id,
+                                             uint32_t cfg_gen, uint32_t provid_gen, struct timeb *now)
+{
+	struct tiger_emm_slot *free_slot = NULL;
+	struct tiger_emm_slot *oldest_slot = &rass->slots[0];
+	int32_t i;
+
+	for(i = 0; i < TIGER_EMM_MAX_SLOTS; i++)
+	{
+		struct tiger_emm_slot *s = &rass->slots[i];
+		if(s->session_id && tiger_slot_expired(s, now))
+		{
+			tiger_slot_clear(s);
+		}
+		if(s->session_id == session_id)
+		{
+			if(s->cfg_gen != cfg_gen || s->provid_gen != provid_gen)
+			{
+				tiger_slot_clear(s);
+				s->session_id = session_id;
+				s->cfg_gen = cfg_gen;
+				s->provid_gen = provid_gen;
+			}
+			return s;
+		}
+		if(!s->session_id && !free_slot)
+		{
+			free_slot = s;
+		}
+		if(s->session_id && oldest_slot->session_id &&
+		   comp_timeb(&oldest_slot->last_update, &s->last_update) > 0)
+		{
+			oldest_slot = s;
+		}
 	}
 
-	if(reader->tiger_t0_length == 1024)
-	{
-		bytes_to_u32_array_be(reader->tiger_t0, csystem_data->tiger.t0, 256);
-		rdr_log_dbg(reader, D_READER, "Tiger T0 loaded: %d bytes",
-		            reader->tiger_t0_length);
-	}
-
-	if(reader->tiger_t1_length == 1024)
-	{
-		bytes_to_u32_array_be(reader->tiger_t1, csystem_data->tiger.t1, 256);
-		rdr_log_dbg(reader, D_READER, "Tiger T1 loaded: %d bytes",
-		            reader->tiger_t1_length);
-	}
-
-	if(reader->tiger_t2_length == 1024)
-	{
-		bytes_to_u32_array_be(reader->tiger_t2, csystem_data->tiger.t2, 256);
-		rdr_log_dbg(reader, D_READER, "Tiger T2 loaded: %d bytes",
-		            reader->tiger_t2_length);
-	}
-
-	if(reader->tiger_t3_length == 1024)
-	{
-		bytes_to_u32_array_be(reader->tiger_t3, csystem_data->tiger.t3, 256);
-		rdr_log_dbg(reader, D_READER, "Tiger T3 loaded: %d bytes",
-		            reader->tiger_t3_length);
-	}
+	struct tiger_emm_slot *target = free_slot ? free_slot : oldest_slot;
+	tiger_slot_clear(target);
+	target->session_id = session_id;
+	target->cfg_gen = cfg_gen;
+	target->provid_gen = provid_gen;
+	return target;
 }
 
 static int32_t nagra_reassemble_emm(struct s_reader *reader, struct s_client *client, EMM_PACKET *ep)
 {
-	struct nagra_data *csystem_data = reader->csystem_data;
+	if(!reader || !client || !ep)
+		{ return 0; }
 
-	if(!csystem_data || !csystem_data->tiger.initialized)
+	struct tiger_state *st = tiger_state_acquire(reader);
+	if(!st)
+		{ return 1; }
+
+	int32_t rc = 0;
+	int8_t enabled = __atomic_load_n(&reader->tiger_emm_reassembly, __ATOMIC_ACQUIRE);
+	uint32_t cur_gen = __atomic_load_n(&reader->tiger_cfg_gen, __ATOMIC_ACQUIRE);
+	if(!enabled || cur_gen != st->cfg_gen)
 	{
-		return 1;
+		tiger_invalidate_session(client, st->session_id);
+		if(enabled && cur_gen != st->cfg_gen &&
+		   !__atomic_exchange_n(&st->cfg_dirty_logged, 1, __ATOMIC_RELAXED))
+		{
+			rdr_log(reader, "Tiger EMM parameters changed on running reader; reassembly paused until reader restart");
+		}
+		rc = 1;
+		goto out;
 	}
 
-	uint32_t *round_keys = csystem_data->tiger.round_keys;
-	uint32_t *t0 = csystem_data->tiger.t0;
-	uint32_t *t1 = csystem_data->tiger.t1;
-	uint32_t *t2 = csystem_data->tiger.t2;
-	uint32_t *t3 = csystem_data->tiger.t3;
-
-	if(!client->tiger_rass && !cs_malloc(&client->tiger_rass, sizeof(struct tiger_emm_rass)))
+	if(ep->emmlen < 3 || ep->emmlen > MAX_EMM_SIZE)
 	{
-		rdr_log(reader, "ERROR: Can't allocate Tiger EMM reassembly buffer");
-		return 0;
+		rdr_log_dbg(reader, D_EMM, "Invalid EMM length for Tiger processing: %d bytes", ep->emmlen);
+		goto out;
 	}
 
-	struct tiger_emm_rass *r_emm = client->tiger_rass;
-
-	if(ep->emmlen < 52)
+	int32_t sct_len = SCT_LEN(ep->emm);
+	if(sct_len != ep->emmlen)
 	{
-		rdr_log_dbg(reader, D_EMM, "EMM too short for Tiger fragment: %d bytes", ep->emmlen);
-		return 1;
+		rdr_log_dbg(reader, D_EMM, "Inconsistent EMM length: emmlen=%d sct_len=%d", ep->emmlen, sct_len);
+		tiger_invalidate_session(client, st->session_id);
+		goto out;
 	}
+
+	if(sct_len < TIGER_EMM_FRAG_MIN)
+	{
+		rdr_log_dbg(reader, D_EMM, "EMM too short for Tiger fragment: %d bytes", sct_len);
+		rc = 1;
+		goto out;
+	}
+
+	const uint32_t *round_keys = st->round_keys;
+	const uint32_t *t0 = st->t0;
+	const uint32_t *t1 = st->t1;
+	const uint32_t *t2 = st->t2;
+	const uint32_t *t3 = st->t3;
 
 	uint8_t header_dec[8];
 	tiger_descramble_block_ex(&ep->emm[12], header_dec, round_keys, t0, t1, t2, t3);
@@ -1985,103 +2302,182 @@ static int32_t nagra_reassemble_emm(struct s_reader *reader, struct s_client *cl
 	if(header_dec[4] != 0xBD)
 	{
 		rdr_log_dbg(reader, D_EMM, "Not a Tiger fragment (marker=0x%02X, expected 0xBD)", header_dec[4]);
-		return 1;
+		rc = 1;
+		goto out;
 	}
 
 	uint8_t fragment_id = header_dec[5] & 0x3F;
-
-	if(fragment_id >= 3)
+	if(fragment_id >= TIGER_EMM_FRAGS)
 	{
 		rdr_log_dbg(reader, D_EMM, "Invalid Tiger fragment ID: %d", fragment_id);
-		return 1;
+		tiger_invalidate_session(client, st->session_id);
+		goto out;
 	}
 
-	uint16_t frag_len;
-	if(ep->emm[1] == 0x70)
+	if(sct_len > TIGER_EMM_FRAG_MAX)
 	{
-		frag_len = ep->emm[2] + 3;
-	}
-	else
-	{
-		frag_len = ep->emm[1] + 2;
+		rdr_log_dbg(reader, D_EMM, "Rejected Tiger fragment #%d exceeding slot capacity (sct_len=%d max=%d)",
+		        fragment_id, sct_len, TIGER_EMM_FRAG_MAX);
+		tiger_invalidate_session(client, st->session_id);
+		goto out;
 	}
 
-	if(frag_len > 512)
+	if(!client->tiger_rass && !cs_malloc(&client->tiger_rass, sizeof(struct tiger_emm_rass)))
 	{
-		rdr_log_dbg(reader, D_EMM, "Fragment length capped from %d to 512 bytes", frag_len);
-		frag_len = 512;
+		rdr_log(reader, "ERROR: Can't allocate Tiger EMM reassembly buffer");
+		goto out;
 	}
 
-	memcpy(r_emm->emm_fragments[fragment_id], ep->emm, frag_len);
-	r_emm->emm_frag_len[fragment_id] = frag_len;
-	r_emm->emm_frag_mask |= (1 << fragment_id);
+	struct timeb now;
+	cs_ftime(&now);
+	uint32_t cur_provid_gen = __atomic_load_n(&st->provid_gen, __ATOMIC_ACQUIRE);
+	struct tiger_emm_slot *slot = tiger_get_slot(client->tiger_rass, st->session_id,
+	                                             st->cfg_gen, cur_provid_gen, &now);
+
+	if(slot->emm_frag_mask != 0)
+	{
+		if(slot->emm_type != ep->type || slot->emm_table != ep->emm[0] ||
+		   memcmp(slot->emm_addr, ep->emm + 3, 5) != 0)
+		{
+			rdr_log_dbg(reader, D_EMM, "Tiger fragment #%d header mismatch; resetting pending assembly", fragment_id);
+			tiger_slot_clear(slot);
+			slot->session_id = st->session_id;
+			slot->cfg_gen = st->cfg_gen;
+			slot->provid_gen = cur_provid_gen;
+		}
+		else if(slot->emm_frag_mask & (1U << fragment_id))
+		{
+			if(slot->emm_frag_len[fragment_id] == (uint16_t)sct_len &&
+			   memcmp(slot->emm_fragments[fragment_id], ep->emm, sct_len) == 0)
+			{
+				/* Do not refresh first_update on duplicates so stale incomplete assemblies still expire. */
+				rdr_log_dbg(reader, D_EMM, "Duplicate Tiger fragment #%d ignored", fragment_id);
+				goto out;
+			}
+			rdr_log_dbg(reader, D_EMM, "Conflicting Tiger fragment #%d received; resetting pending assembly", fragment_id);
+			tiger_slot_clear(slot);
+			slot->session_id = st->session_id;
+			slot->cfg_gen = st->cfg_gen;
+			slot->provid_gen = cur_provid_gen;
+		}
+	}
+
+	if(slot->emm_frag_mask == 0)
+	{
+		slot->first_update = now;
+		slot->emm_type = ep->type;
+		slot->emm_table = ep->emm[0];
+		memcpy(slot->emm_addr, ep->emm + 3, 5);
+	}
+
+	memcpy(slot->emm_fragments[fragment_id], ep->emm, sct_len);
+	slot->emm_frag_len[fragment_id] = (uint16_t)sct_len;
+	slot->emm_frag_mask |= (uint8_t)(1U << fragment_id);
+	slot->last_update = now;
 
 	int32_t num_frags = 0;
-	if(r_emm->emm_frag_mask & 0x01) num_frags++;
-	if(r_emm->emm_frag_mask & 0x02) num_frags++;
-	if(r_emm->emm_frag_mask & 0x04) num_frags++;
+	if(slot->emm_frag_mask & 0x01) { num_frags++; }
+	if(slot->emm_frag_mask & 0x02) { num_frags++; }
+	if(slot->emm_frag_mask & 0x04) { num_frags++; }
 
 	rdr_log_dbg(reader, D_EMM, "Tiger EMM fragment #%d received (%d bytes) - Total: %d/3 fragments",
-	        fragment_id, frag_len, num_frags);
+	        fragment_id, sct_len, num_frags);
 
-	if(r_emm->emm_frag_mask != 0x07)
+	if(slot->emm_frag_mask != 0x07)
 	{
-		rdr_log_dbg(reader, D_EMM, "Waiting for more fragments (have %d/3)",
-		        num_frags);
-		return 0;
+		rdr_log_dbg(reader, D_EMM, "Waiting for more fragments (have %d/3)", num_frags);
+		goto out;
 	}
 
 	rdr_log_dbg(reader, D_EMM, "=== Tiger EMM reassembly START (all 3/3 fragments received) ===");
 	rdr_log_dbg(reader, D_EMM, "Fragment sizes: [#0]=%d [#1]=%d [#2]=%d bytes",
-	        r_emm->emm_frag_len[0],
-	        r_emm->emm_frag_len[1],
-	        r_emm->emm_frag_len[2]);
+	        slot->emm_frag_len[0],
+	        slot->emm_frag_len[1],
+	        slot->emm_frag_len[2]);
 
-	uint8_t buffer_full[1024];
+	uint8_t buffer_full[TIGER_EMM_ASSEMBLED_MAX];
 	uint8_t payload_clean[400];
-	uint8_t final_buffer[400];
+	uint8_t final_buffer[TIGER_EMM_FINAL_LEN];
 	int32_t buf_pos = 0;
 	int32_t i;
 
+	for(i = 0; i < TIGER_EMM_FRAGS; i++)
+	{
+		if(slot->emm_frag_len[i] < TIGER_EMM_FRAG_MIN || slot->emm_frag_len[i] > TIGER_EMM_FRAG_MAX)
+		{
+			rdr_log(reader, "ERROR: Invalid stored Tiger fragment #%d length (%u)", i, slot->emm_frag_len[i]);
+			tiger_slot_clear(slot);
+			goto out;
+		}
+	}
+
 	rdr_log_dbg(reader, D_EMM, "Step 1: Decrypting metadata from fragment 0");
+	if(32 > TIGER_EMM_ASSEMBLED_MAX - buf_pos)
+	{
+		tiger_slot_clear(slot);
+		goto out;
+	}
 	uint8_t metadata0_dec[32];
-	tiger_descramble_cbc_ex(&r_emm->emm_fragments[0][20], metadata0_dec, 32, round_keys, t0, t1, t2, t3);
+	tiger_descramble_cbc_ex(&slot->emm_fragments[0][20], metadata0_dec, 32, round_keys, t0, t1, t2, t3);
 	memcpy(buffer_full + buf_pos, metadata0_dec, 32);
 	buf_pos += 32;
 	rdr_log_dbg(reader, D_EMM, "  Metadata decrypted: 32 bytes at pos 0");
 
-	int32_t payload0_len = r_emm->emm_frag_len[0] - 52;
-	rdr_log_dbg(reader, D_EMM, "Step 2: Adding payload from fragment 0 (%d bytes)", payload0_len);
-	memcpy(buffer_full + buf_pos, &r_emm->emm_fragments[0][52], payload0_len);
-	buf_pos += payload0_len;
-
-	for(i = 1; i < 3; i++)
+	int32_t payload0_len = (int32_t)slot->emm_frag_len[0] - TIGER_EMM_FRAG_MIN;
+	if(payload0_len < 0 || payload0_len > TIGER_EMM_ASSEMBLED_MAX - buf_pos)
 	{
+		rdr_log(reader, "ERROR: Tiger fragment 0 payload exceeds assembly capacity (%d)", payload0_len);
+		tiger_slot_clear(slot);
+		goto out;
+	}
+	rdr_log_dbg(reader, D_EMM, "Step 2: Adding payload from fragment 0 (%d bytes)", payload0_len);
+	if(payload0_len > 0)
+	{
+		memcpy(buffer_full + buf_pos, &slot->emm_fragments[0][TIGER_EMM_FRAG_MIN], payload0_len);
+		buf_pos += payload0_len;
+	}
+
+	for(i = 1; i < TIGER_EMM_FRAGS; i++)
+	{
+		int32_t payload_len = (int32_t)slot->emm_frag_len[i] - TIGER_EMM_FRAG_MIN;
+		if(payload_len < 0 || 32 > TIGER_EMM_ASSEMBLED_MAX - buf_pos ||
+		   payload_len > TIGER_EMM_ASSEMBLED_MAX - (buf_pos + 32))
+		{
+			rdr_log(reader, "ERROR: Tiger fragment %d exceeds assembly capacity (pos=%d payload=%d)",
+			        i, buf_pos, payload_len);
+			tiger_slot_clear(slot);
+			goto out;
+		}
 		rdr_log_dbg(reader, D_EMM, "Step %d: Processing fragment %d", i + 2, i);
-		memcpy(buffer_full + buf_pos, &r_emm->emm_fragments[i][20], 32);
+		memcpy(buffer_full + buf_pos, &slot->emm_fragments[i][20], 32);
 		buf_pos += 32;
-		int32_t payload_len = r_emm->emm_frag_len[i] - 52;
-		memcpy(buffer_full + buf_pos, &r_emm->emm_fragments[i][52], payload_len);
-		buf_pos += payload_len;
+		if(payload_len > 0)
+		{
+			memcpy(buffer_full + buf_pos, &slot->emm_fragments[i][TIGER_EMM_FRAG_MIN], payload_len);
+			buf_pos += payload_len;
+		}
 		rdr_log_dbg(reader, D_EMM, "  Fragment %d: 32 bytes metadata + %d bytes payload", i, payload_len);
 	}
 
 	rdr_log_dbg(reader, D_EMM, "Step 5: Total buffer assembled: %d bytes", buf_pos);
+	if(buf_pos < TIGER_EMM_ASSEMBLED_MIN)
+	{
+		rdr_log(reader, "ERROR: Incomplete Tiger EMM assembly (%d bytes, need at least %d)",
+		        buf_pos, TIGER_EMM_ASSEMBLED_MIN);
+		tiger_slot_clear(slot);
+		goto out;
+	}
 
 	rdr_log_dbg(reader, D_EMM, "Step 6: RSA decryption (96 bytes -> 76+247 bytes)");
-	rdr_log_dbg(reader, D_EMM, "  RSA key length: %d, configured: %s",
-	        reader->rsa_mod_tiger_length,
-	        (reader->rsa_mod_tiger_length == 96) ? "YES" : "NO");
-
-	uint8_t *payload_enc = buffer_full + 32;
-	int32_t decrypt_result = decrypt_payload_rsa_tiger(reader, payload_enc, payload_clean);
+	const uint8_t *payload_enc = buffer_full + 32;
+	int32_t decrypt_result = decrypt_payload_rsa_tiger(reader, st, payload_enc, payload_clean);
 	rdr_log_dbg(reader, D_EMM, "  decrypt_payload_rsa_tiger returned: %d", decrypt_result);
 
 	if(!decrypt_result)
 	{
 		rdr_log(reader, "ERROR: RSA Tiger decrypt failed");
-		memset(r_emm, 0, sizeof(struct tiger_emm_rass));
-		return 0;
+		tiger_slot_clear(slot);
+		goto out;
 	}
 	rdr_log_dbg(reader, D_EMM, "  RSA decrypt OK: 323 bytes output");
 
@@ -2090,33 +2486,76 @@ static int32_t nagra_reassemble_emm(struct s_reader *reader, struct s_client *cl
 	memcpy(final_buffer + 32, payload_clean, 323);
 
 	rdr_log_dbg(reader, D_EMM, "Step 8: SHA1 Nagra decryption");
-	decrypt_nagra_sha1(final_buffer, 355);
+	decrypt_nagra_sha1(final_buffer, TIGER_EMM_FINAL_LEN);
 	rdr_log_dump_dbg(reader, D_EMM, final_buffer, 120, "Final buffer (first 120 bytes):");
 
 	uint8_t emm_ins = final_buffer[92];
 	uint8_t emm_len = final_buffer[93];
 	rdr_log_dbg(reader, D_EMM, "Step 9: EMM extracted - INS=0x%02X, LEN=%d", emm_ins, emm_len);
 
-	rdr_log_dbg(reader, D_EMM, "Step 10: Building reassembled EMM");
-	uint8_t emm_header[] = {0x82, 0x70, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x00};
-	memcpy(ep->emm, emm_header, sizeof(emm_header));
-	ep->emm[8] = emm_ins;
-	ep->emm[9] = emm_len - 3;
-	memcpy(ep->emm + 10, reader->prid[0] + 2, 2);
-	memcpy(ep->emm + 12, final_buffer + 99, emm_len - 3);
+	int32_t payload_len = (int32_t)emm_len - TIGER_EMM_TRIM_HDR_LEN;
+	int32_t cmd_len = payload_len + 2;
+	int32_t total_len = TIGER_EMM_HDR_LEN + payload_len;
+	int32_t sct_body_len = total_len - 3;
 
-	ep->emmlen = 12 + (emm_len - 3);
+	if(emm_len < TIGER_EMM_TRIM_HDR_LEN ||
+	   payload_len > (TIGER_EMM_TRIM_MAX - TIGER_EMM_TRIM_HDR_LEN) ||
+	   99 + payload_len > TIGER_EMM_FINAL_LEN ||
+	   total_len > MAX_EMM_SIZE ||
+	   sct_body_len > 0x0FFF ||
+	   cmd_len + 5 > 255)
+	{
+		rdr_log(reader, "ERROR: Tiger EMM decoded length out of bounds (INS=0x%02X, LEN=%d)", emm_ins, emm_len);
+		tiger_slot_clear(slot);
+		goto out;
+	}
+
+	uint8_t cur_provid[2];
+	if(!tiger_state_get_provid_if_valid(reader, st, cur_provid_gen, cur_provid))
+	{
+		rdr_log_dbg(reader, D_EMM, "Tiger session disabled, modified, or torn down during reassembly; discarding result");
+		tiger_slot_clear(slot);
+		goto out;
+	}
+
+	rdr_log_dbg(reader, D_EMM, "Step 10: Building reassembled EMM");
+	uint8_t out_emm[MAX_EMM_SIZE];
+	memset(out_emm, 0, total_len);
+	out_emm[0] = 0x82;
+	out_emm[1] = (uint8_t)(0x70 | ((sct_body_len >> 8) & 0x0F));
+	out_emm[2] = (uint8_t)(sct_body_len & 0xFF);
+	out_emm[8] = emm_ins;
+	out_emm[9] = (uint8_t)cmd_len;
+	memcpy(out_emm + 10, cur_provid, 2);
+	if(payload_len > 0)
+	{
+		memcpy(out_emm + 12, final_buffer + 99, payload_len);
+	}
+
+	if(SCT_LEN(out_emm) != total_len)
+	{
+		rdr_log(reader, "ERROR: Tiger EMM section length mismatch (%d != %d)", SCT_LEN(out_emm), total_len);
+		tiger_slot_clear(slot);
+		goto out;
+	}
+
+	memcpy(ep->emm, out_emm, total_len);
+	ep->emmlen = (int16_t)total_len;
 
 	rdr_log_dbg(reader, D_EMM, "Tiger EMM reassembled: %d bytes (INS=0x%02X)", ep->emmlen, emm_ins);
 	rdr_log_dump_dbg(reader, D_EMM, ep->emm, ep->emmlen, "Reassembled EMM:");
 	rdr_log_dbg(reader, D_EMM, "=== Tiger EMM reassembly END ===");
 
-	save_tiger_emm(reader, ep, final_buffer);
+	save_tiger_emm(reader, st, cur_provid_gen, out_emm, total_len);
 
 	rdr_log_dbg(reader, D_EMM, "Step 11: Resetting fragment buffer");
-	memset(r_emm, 0, sizeof(struct tiger_emm_rass));
+	tiger_slot_clear(slot);
 
-	return 1;
+	rc = 1;
+
+out:
+	tiger_state_put(st);
+	return rc;
 }
 
 static int32_t nagra2_do_emm(struct s_reader *reader, EMM_PACKET *ep)
@@ -2124,8 +2563,19 @@ static int32_t nagra2_do_emm(struct s_reader *reader, EMM_PACKET *ep)
 	def_resp;
 	struct nagra_data *csystem_data = reader->csystem_data;
 
+	if(!csystem_data || !ep)
+		{ return ERROR; }
+
 	if(!csystem_data->is_tiger)
 	{
+		if(ep->emmlen < 10 || ep->emmlen > MAX_EMM_SIZE ||
+		   ep->emm[9] > ep->emmlen - 10 ||
+		   ep->emm[9] + 2 + (csystem_data->is_pure_nagra == 1 ? 1 : 0) > 255)
+		{
+			rdr_log_dbg(reader, D_READER, "nagra2_do_emm invalid EMM length (emmlen=%d cmdlen=%u)",
+			            ep->emmlen, ep->emmlen >= 10 ? ep->emm[9] : 0);
+			return ERROR;
+		}
 		if(!do_cmd(reader, ep->emm[8], ep->emm[9] + 2, 0x84, 0x02, ep->emm + 8 + 2, cta_res, &cta_lr))
 		{
 			rdr_log_dbg(reader, D_READER, "nagra2_do_emm failed");
@@ -2142,6 +2592,20 @@ static int32_t nagra2_do_emm(struct s_reader *reader, EMM_PACKET *ep)
 	}
 	else
 	{
+		if(ep->emmlen < TIGER_EMM_HDR_LEN || ep->emmlen > MAX_EMM_SIZE)
+		{
+			rdr_log_dbg(reader, D_READER, "nagra2_do_emm invalid Tiger EMM packet length (%d)", ep->emmlen);
+			return ERROR;
+		}
+
+		int32_t pkt_len = SCT_LEN(ep->emm);
+		if(pkt_len < TIGER_EMM_HDR_LEN || pkt_len > ep->emmlen)
+		{
+			rdr_log_dbg(reader, D_READER, "nagra2_do_emm invalid Tiger EMM section length (sct=%d emmlen=%d)",
+			            pkt_len, ep->emmlen);
+			return ERROR;
+		}
+
 		//check EMM prov id
 		if(memcmp(&reader->prid[0][2], ep->emm + 10, 2))
 		{
@@ -2151,10 +2615,25 @@ static int32_t nagra2_do_emm(struct s_reader *reader, EMM_PACKET *ep)
 
 		//   emm_data: 82 70 8E 00 00 00 00 00 D3 87 8D 11 C0 F4 B1 27 2C 3D 25 94 ...
 		//serial_data: A0 CA 00 00 8C D3 8A 01 00 00 00 00 C0 F4 B1 27 2C 3D 25 94 ...
-		uint8_t emm_trim[150] = { 0x01, 0x00, 0x00, 0x00, 0x00 };
-		memcpy(&emm_trim[5], ep->emm + 3 + 5 + 2 + 2, ep->emm[9] + 2);
+		uint8_t emm_trim[TIGER_EMM_TRIM_MAX] = { 0x01, 0x00, 0x00, 0x00, 0x00 };
+		int32_t cmd_len = ep->emm[9];
+		int32_t payload_len = cmd_len - 2;
+		if(payload_len < 0 ||
+		   payload_len > (int32_t)sizeof(emm_trim) - TIGER_EMM_TRIM_HDR_LEN ||
+		   TIGER_EMM_HDR_LEN + payload_len > pkt_len ||
+		   cmd_len + 5 > 255)
+		{
+			rdr_log_dbg(reader, D_READER, "nagra2_do_emm invalid Tiger EMM command length (cmd_len=%d pkt_len=%d)",
+			            cmd_len, pkt_len);
+			return ERROR;
+		}
 
-		if(!do_cmd(reader, ep->emm[8], ep->emm[9] + 5, 0x53, 0x16, emm_trim, cta_res, &cta_lr))
+		if(payload_len > 0)
+		{
+			memcpy(&emm_trim[TIGER_EMM_TRIM_HDR_LEN], ep->emm + TIGER_EMM_HDR_LEN, payload_len);
+		}
+
+		if(!do_cmd(reader, ep->emm[8], cmd_len + 5, 0x53, 0x16, emm_trim, cta_res, &cta_lr))
 		{
 			rdr_log_dbg(reader, D_READER, "nagra2_do_emm failed");
 			return ERROR;
@@ -2177,16 +2656,18 @@ static int32_t nagra2_do_emm(struct s_reader *reader, EMM_PACKET *ep)
 
 const struct s_cardsystem reader_nagra =
 {
-	.desc              = "nagra",
-	.caids             = (uint16_t[]){ 0x18, 0 },
-	.do_emm_reassembly = nagra_reassemble_emm,
-	.do_emm            = nagra2_do_emm,
-	.do_ecm            = nagra2_do_ecm,
-	.post_process      = nagra2_post_process,
-	.card_info         = nagra2_card_info,
-	.card_init         = nagra2_card_init,
-	.get_emm_type      = nagra_get_emm_type,
-	.get_emm_filter    = nagra_get_emm_filter,
+	.desc                      = "nagra",
+	.caids                     = (uint16_t[]){ 0x18, 0 },
+	.do_emm_reassembly         = nagra_reassemble_emm,
+	.emm_reassembly_per_reader = 1,
+	.do_emm                    = nagra2_do_emm,
+	.do_ecm                    = nagra2_do_ecm,
+	.post_process              = nagra2_post_process,
+	.card_info                 = nagra2_card_info,
+	.card_init                 = nagra2_card_init,
+	.card_done                 = nagra2_card_done,
+	.get_emm_type              = nagra_get_emm_type,
+	.get_emm_filter            = nagra_get_emm_filter,
 };
 
 #endif

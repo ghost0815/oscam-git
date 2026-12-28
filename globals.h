@@ -1009,6 +1009,7 @@ struct s_cardsystem
 	void			(*poll_status)(struct s_reader *);
 	int32_t			(*do_ecm)(struct s_reader *, const struct ecm_request_t *, struct s_ecm_answer *);
 	int32_t			(*do_emm_reassembly)(struct s_reader *, struct s_client *, struct emm_packet_t *); // Returns 1/true if the EMM is ready to be written in the card
+	uint8_t			emm_reassembly_per_reader;		// 1 = isolate per-reader copy before do_emm_reassembly
 	int32_t			(*do_emm)(struct s_reader *, struct emm_packet_t *);
 	int32_t			(*do_rawcmd)(struct s_reader *, struct cmd_packet_t *);
 	void			(*post_process)(struct s_reader *);
@@ -1206,12 +1207,31 @@ struct emm_rass
 	uint8_t			emm[MAX_EMM_SIZE];
 };
 
-// Tiger EMM reassembly (3 fragments)
+// Tiger EMM reassembly (bounded per-session 3-fragment slots)
+#define TIGER_EMM_FRAGS 3
+#define TIGER_EMM_FRAG_MAX 512
+#define TIGER_EMM_MAX_SLOTS 8
+
+struct tiger_emm_slot
+{
+	uint64_t		session_id;
+	uint32_t		cfg_gen;
+	uint32_t		provid_gen;
+	struct timeb	first_update;
+	struct timeb	last_update;
+	uint8_t			emm_type;
+	uint8_t			emm_table;
+	uint8_t			emm_addr[5];
+	uint8_t			emm_fragments[TIGER_EMM_FRAGS][TIGER_EMM_FRAG_MAX];
+	uint16_t		emm_frag_len[TIGER_EMM_FRAGS];
+	uint8_t			emm_frag_mask;
+};
+
+struct tiger_state;
+
 struct tiger_emm_rass
 {
-	uint8_t			emm_fragments[3][512];
-	uint16_t		emm_frag_len[3];
-	uint8_t			emm_frag_mask;
+	struct tiger_emm_slot slots[TIGER_EMM_MAX_SLOTS];
 };
 
 struct s_client
@@ -1727,19 +1747,12 @@ struct s_reader										// contains device info, reader info and card info
 #ifdef READER_NAGRA
 	int8_t			nagra_read;						// read nagra ncmed records: 0 Disabled (default), 1 read all records, 2 read valid records only
 	int8_t			detect_seca_nagra_tunneled_card;
-#endif
-#ifdef READER_IRDETO
-	int8_t			force_irdeto;
-#endif
-#ifdef WITH_CARDREADER
-	uint8_t			boxkey[16];						// n3 boxkey 8 bytes, seca sessionkey 16 bytes, viaccess camid 4 bytes
-	uint8_t			boxkey_length;
-	uint8_t			rsa_mod[120];					// rsa module for nagra cards.
-	uint8_t			rsa_mod_length;
-	uint8_t			rsa_mod_tiger[96];				// rsa module for Tiger multi-fragment EMM (Tiger/NCMED cards).
+	uint8_t			rsa_mod_tiger[96];				// rsa modulus for Tiger multi-fragment EMM (Tiger/NCMED cards).
 	uint8_t			rsa_mod_tiger_length;
 	int8_t			tiger_emm_reassembly;			// enable Tiger EMM reassembly
 	int8_t			tiger_save_emm;					// 0=never save, 1=save only if changed (default), 2=save always
+	uint32_t		tiger_cfg_gen;					// generation counter for live Tiger config changes
+	struct tiger_state	*tiger_state;				// refcounted active Tiger reassembly/save state
 	uint8_t			tiger_round_keys[96];			// Tiger round keys (24 x uint32_t = 96 bytes)
 	uint8_t			tiger_round_keys_length;
 	uint8_t			tiger_t0[1024];					// Tiger lookup table T0 (256 x uint32_t = 1024 bytes)
@@ -1750,7 +1763,16 @@ struct s_reader										// contains device info, reader info and card info
 	uint16_t		tiger_t2_length;
 	uint8_t			tiger_t3[1024];					// Tiger lookup table T3 (256 x uint32_t = 1024 bytes)
 	uint16_t		tiger_t3_length;
-	uint8_t			cwpk_mod[16];					// cwpk module for conax cards.
+#endif
+#ifdef READER_IRDETO
+	int8_t			force_irdeto;
+#endif
+#ifdef WITH_CARDREADER
+	uint8_t			boxkey[16];						// n3 boxkey 8 bytes, seca sessionkey 16 bytes, viaccess camid 4 bytes
+	uint8_t			boxkey_length;
+	uint8_t			rsa_mod[120];					// rsa modulus for nagra cards.
+	uint8_t			rsa_mod_length;
+	uint8_t			cwpk_mod[16];					// cwpk modulus for conax cards.
 	uint8_t			cwpk_mod_length;
 	uint8_t			des_key[128];					// 3des key for Viaccess 16 bytes, des key for Dre 128 bytes
 	uint8_t			des_key_length;
@@ -2703,6 +2725,9 @@ extern struct s_client *first_client;
 extern CS_MUTEX_LOCK config_lock;
 extern CS_MUTEX_LOCK clientlist_lock;
 extern CS_MUTEX_LOCK readerlist_lock;
+#ifdef READER_NAGRA
+extern pthread_mutex_t tiger_cfg_lock;
+#endif
 extern struct s_reader *first_active_reader;		// points to list of _active_ readers (enable = 1, deleted = 0)
 extern LLIST *configured_readers;
 

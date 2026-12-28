@@ -923,6 +923,7 @@ void free_client(struct s_client *cl)
 	NULLFREE(cl->cltab.bclass);
 
 	NULLFREE(cl->cw_rass);
+	NULLFREE(cl->tiger_rass);
 	ll_destroy_data(&cl->ra_buf);
 	NULLFREE(cl->aes_keys);
 

@@ -2653,11 +2653,25 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 		bool duplicate = false;
 		if(!cs_malloc(&newrdr, sizeof(struct s_reader))) { return "0"; }
 		reader_set_defaults(newrdr);
+#ifdef READER_NAGRA
+		const char *add_tiger_emm_reassembly = NULL;
+#endif
 		for(i = 0; i < (*params).paramcount; ++i)
 		{
 			if(strcmp((*params).params[i], "action"))
-				{ chk_reader((*params).params[i], (*params).values[i], newrdr); }
+			{
+#ifdef READER_NAGRA
+				if(!strcmp((*params).params[i], "tiger_emm_reassembly"))
+					{ add_tiger_emm_reassembly = (*params).values[i]; }
+				else
+#endif
+					{ chk_reader((*params).params[i], (*params).values[i], newrdr); }
+			}
 		}
+#ifdef READER_NAGRA
+		if(add_tiger_emm_reassembly)
+			{ chk_reader("tiger_emm_reassembly", (char *)add_tiger_emm_reassembly, newrdr); }
+#endif
 		if(!newrdr->label[0])
 		{
 			free_reader(newrdr);
@@ -2702,6 +2716,9 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 			//  inactivate_reader(rdr); //Stop reader before reinitialization
 			char servicelabels[1024] = "";
 			char servicelabelslb[1024] = "";
+#ifdef READER_NAGRA
+			const char *tiger_emm_reassembly_val = NULL;
+#endif
 
 			for(i = 0; i < (*params).paramcount; ++i)
 			{
@@ -2711,6 +2728,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 						{ snprintf(servicelabels + cs_strlen(servicelabels), sizeof(servicelabels) - cs_strlen(servicelabels), "%s,", (*params).values[i]); }
 					else if(!strcmp((*params).params[i], "lb_whitelist_services"))
 						{ snprintf(servicelabelslb + cs_strlen(servicelabelslb), sizeof(servicelabelslb) - cs_strlen(servicelabelslb), "%s,", (*params).values[i]); }
+#ifdef READER_NAGRA
+					else if(!strcmp((*params).params[i], "tiger_emm_reassembly"))
+						{ tiger_emm_reassembly_val = (*params).values[i]; }
+#endif
 					else
 						/*if(cs_strlen((*params).values[i]) > 0)*/
 						{ chk_reader((*params).params[i], (*params).values[i], rdr); }
@@ -2719,6 +2740,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 			}
 			chk_reader("services", servicelabels, rdr);
 			chk_reader("lb_whitelist_services", servicelabelslb, rdr);
+#ifdef READER_NAGRA
+			if(tiger_emm_reassembly_val)
+				{ chk_reader("tiger_emm_reassembly", (char *)tiger_emm_reassembly_val, rdr); }
+#endif
 
 			if(write_server() != 0) { tpl_addMsg(vars, "Write Config failed!"); } else { tpl_addMsg(vars, "Reader config updated and saved"); }
 
@@ -2908,37 +2933,6 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	for(i = 0; i < rdr->rsa_mod_length; i++)
 		{ tpl_printf(vars, TPLAPPEND, "RSAKEY", "%02X", rdr->rsa_mod[i]); }
 
-	for(i = 0; i < rdr->rsa_mod_tiger_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "TIGER_RSAKEY", "%02X", rdr->rsa_mod_tiger[i]); }
-
-	// Tiger EMM Reassembly
-	tpl_addVar(vars, TPLADD, "TIGEREMMREASSEMBLY", (rdr->tiger_emm_reassembly == 1) ? "checked" : "");
-
-	// Tiger Save EMM mode
-	tpl_addVar(vars, TPLADD, "TIGERSAVEEMMSEL0", (rdr->tiger_save_emm == 0) ? "selected" : "");
-	tpl_addVar(vars, TPLADD, "TIGERSAVEEMMSEL1", (rdr->tiger_save_emm == 1) ? "selected" : "");
-	tpl_addVar(vars, TPLADD, "TIGERSAVEEMMSEL2", (rdr->tiger_save_emm == 2) ? "selected" : "");
-
-	// Tiger Round Keys
-	for(i = 0; i < rdr->tiger_round_keys_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "TIGER_ROUND_KEYS", "%02X", rdr->tiger_round_keys[i]); }
-
-	// Tiger T0
-	for(i = 0; i < rdr->tiger_t0_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "TIGER_T0", "%02X", rdr->tiger_t0[i]); }
-
-	// Tiger T1
-	for(i = 0; i < rdr->tiger_t1_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "TIGER_T1", "%02X", rdr->tiger_t1[i]); }
-
-	// Tiger T2
-	for(i = 0; i < rdr->tiger_t2_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "TIGER_T2", "%02X", rdr->tiger_t2[i]); }
-
-	// Tiger T3
-	for(i = 0; i < rdr->tiger_t3_length; i++)
-		{ tpl_printf(vars, TPLAPPEND, "TIGER_T3", "%02X", rdr->tiger_t3[i]); }
-
 	// 3DES Key
 	for(i = 0; i < rdr->des_key_length; i++)
 		{ tpl_printf(vars, TPLAPPEND, "DESKEY", "%02X", rdr->des_key[i]); }
@@ -2959,6 +2953,75 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	// cwekey (CAK6.3)
 	for(i = 0; i < rdr->cak63cwekey_length; i++)
 		{ tpl_printf(vars, TPLAPPEND, "CAK63CWEKEY", "%02X", rdr->cak63cwekey[i]); }
+
+	// Tiger EMM Reassembly (snapshot under tiger_cfg_lock)
+	uint8_t rsa_mod_tiger[96];
+	uint8_t rsa_mod_tiger_len;
+	int8_t tiger_reassembly;
+	int8_t tiger_save;
+	uint8_t tiger_rk[96];
+	uint8_t tiger_rk_len;
+	uint8_t tiger_t0[1024];
+	uint16_t tiger_t0_len;
+	uint8_t tiger_t1[1024];
+	uint16_t tiger_t1_len;
+	uint8_t tiger_t2[1024];
+	uint16_t tiger_t2_len;
+	uint8_t tiger_t3[1024];
+	uint16_t tiger_t3_len;
+
+	pthread_mutex_lock(&tiger_cfg_lock);
+	rsa_mod_tiger_len = rdr->rsa_mod_tiger_length;
+	if(rsa_mod_tiger_len > sizeof(rsa_mod_tiger)) { rsa_mod_tiger_len = sizeof(rsa_mod_tiger); }
+	memcpy(rsa_mod_tiger, rdr->rsa_mod_tiger, rsa_mod_tiger_len);
+	tiger_reassembly = rdr->tiger_emm_reassembly;
+	tiger_save = rdr->tiger_save_emm;
+	tiger_rk_len = rdr->tiger_round_keys_length;
+	if(tiger_rk_len > sizeof(tiger_rk)) { tiger_rk_len = sizeof(tiger_rk); }
+	memcpy(tiger_rk, rdr->tiger_round_keys, tiger_rk_len);
+	tiger_t0_len = rdr->tiger_t0_length;
+	if(tiger_t0_len > sizeof(tiger_t0)) { tiger_t0_len = sizeof(tiger_t0); }
+	memcpy(tiger_t0, rdr->tiger_t0, tiger_t0_len);
+	tiger_t1_len = rdr->tiger_t1_length;
+	if(tiger_t1_len > sizeof(tiger_t1)) { tiger_t1_len = sizeof(tiger_t1); }
+	memcpy(tiger_t1, rdr->tiger_t1, tiger_t1_len);
+	tiger_t2_len = rdr->tiger_t2_length;
+	if(tiger_t2_len > sizeof(tiger_t2)) { tiger_t2_len = sizeof(tiger_t2); }
+	memcpy(tiger_t2, rdr->tiger_t2, tiger_t2_len);
+	tiger_t3_len = rdr->tiger_t3_length;
+	if(tiger_t3_len > sizeof(tiger_t3)) { tiger_t3_len = sizeof(tiger_t3); }
+	memcpy(tiger_t3, rdr->tiger_t3, tiger_t3_len);
+	pthread_mutex_unlock(&tiger_cfg_lock);
+
+	for(i = 0; i < rsa_mod_tiger_len; i++)
+		{ tpl_printf(vars, TPLAPPEND, "TIGER_RSAKEY", "%02X", rsa_mod_tiger[i]); }
+
+	tpl_addVar(vars, TPLADD, "TIGEREMMREASSEMBLY", (tiger_reassembly == 1) ? "checked" : "");
+
+	// Tiger Save EMM mode
+	tpl_addVar(vars, TPLADD, "TIGERSAVEEMMSEL0", (tiger_save == 0) ? "selected" : "");
+	tpl_addVar(vars, TPLADD, "TIGERSAVEEMMSEL1", (tiger_save == 1) ? "selected" : "");
+	tpl_addVar(vars, TPLADD, "TIGERSAVEEMMSEL2", (tiger_save == 2) ? "selected" : "");
+
+	// Tiger Round Keys
+	for(i = 0; i < tiger_rk_len; i++)
+		{ tpl_printf(vars, TPLAPPEND, "TIGER_ROUND_KEYS", "%02X", tiger_rk[i]); }
+
+	// Tiger T0
+	for(i = 0; i < tiger_t0_len; i++)
+		{ tpl_printf(vars, TPLAPPEND, "TIGER_T0", "%02X", tiger_t0[i]); }
+
+	// Tiger T1
+	for(i = 0; i < tiger_t1_len; i++)
+		{ tpl_printf(vars, TPLAPPEND, "TIGER_T1", "%02X", tiger_t1[i]); }
+
+	// Tiger T2
+	for(i = 0; i < tiger_t2_len; i++)
+		{ tpl_printf(vars, TPLAPPEND, "TIGER_T2", "%02X", tiger_t2[i]); }
+
+	// Tiger T3
+	for(i = 0; i < tiger_t3_len; i++)
+		{ tpl_printf(vars, TPLAPPEND, "TIGER_T3", "%02X", tiger_t3[i]); }
 #endif
 
 #ifdef READER_NAGRA_MERLIN

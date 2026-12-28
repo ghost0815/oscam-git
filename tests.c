@@ -64,6 +64,9 @@
 #include "csctapi/atr.h"
 #endif
 #endif
+#ifdef READER_NAGRA
+#include "csctapi/atr.h"
+#endif
 #ifdef WEBIF
 #include "module-webif-lib.h"
 #include "module-webif-tpl.h"
@@ -7722,6 +7725,905 @@ static int run_net_sockaddr_tests(void)
 }
 
 /* ========================================================================= */
+/*  EMM reassembly isolation & Nagra Tiger config/API regression tests       */
+/* ========================================================================= */
+
+struct test_emm_iso_obs {
+	int r1_calls;
+	int r2_calls;
+	int16_t r2_seen_len;
+	uint8_t r2_seen_byte10;
+	uint8_t r2_seen_byte12;
+};
+
+static struct test_emm_iso_obs test_emm_iso;
+
+static int32_t test_iso_reassemble_mutating(struct s_reader *rdr, struct s_client *UNUSED(cl), EMM_PACKET *ep)
+{
+	if(!strcmp(rdr->label, "iso-r1"))
+	{
+		test_emm_iso.r1_calls++;
+		ep->emm[10] = 0xAA;
+		ep->emm[12] = 0xBB;
+		ep->emm[2] = 20;
+		ep->emmlen = 23;
+		return 0; /* stop after mutation so we don't enqueue reader jobs */
+	}
+	test_emm_iso.r2_calls++;
+	test_emm_iso.r2_seen_len = ep->emmlen;
+	test_emm_iso.r2_seen_byte10 = ep->emm[10];
+	test_emm_iso.r2_seen_byte12 = ep->emm[12];
+	return 0;
+}
+
+static int run_emm_reassembly_isolation_tests(void)
+{
+	int failures = 0;
+	int mode;
+
+	for(mode = 0; mode < 2; mode++)
+	{
+		struct s_cardsystem cs;
+		struct s_auth acc;
+		struct s_client cl;
+		struct s_reader r1, r2;
+		EMM_PACKET ep;
+
+		memset(&test_emm_iso, 0, sizeof(test_emm_iso));
+		memset(&cs, 0, sizeof(cs));
+		memset(&acc, 0, sizeof(acc));
+		memset(&cl, 0, sizeof(cl));
+		memset(&r1, 0, sizeof(r1));
+		memset(&r2, 0, sizeof(r2));
+		memset(&ep, 0, sizeof(ep));
+
+		cs.desc = "test-iso";
+		cs.get_emm_type = test_iso_get_emm_type;
+		cs.do_emm_reassembly = test_iso_reassemble_mutating;
+		cs.emm_reassembly_per_reader = (uint8_t)mode;
+
+		snprintf(acc.usr, sizeof(acc.usr), "test-usr");
+		acc.emm_reassembly = 2; /* enable for all clients */
+
+		cl.account = &acc;
+		cl.grp = 1;
+		cl.aureader_list = ll_create("test_iso_au");
+		if(!cl.aureader_list)
+		{
+			test_failf("mode=%d: failed to allocate aureader_list", mode);
+			return failures + 1;
+		}
+
+		snprintf(r1.label, sizeof(r1.label), "iso-r1");
+		r1.enable = 1;
+		r1.grp = 1;
+		r1.caid = 0x1805;
+		r1.card_status = CARD_INSERTED;
+		r1.csystem = &cs;
+		r1.csystem_active = true;
+
+		snprintf(r2.label, sizeof(r2.label), "iso-r2");
+		r2.enable = 1;
+		r2.grp = 1;
+		r2.caid = 0x1805;
+		r2.card_status = CARD_INSERTED;
+		r2.csystem = &cs;
+		r2.csystem_active = true;
+
+		ll_append(cl.aureader_list, &r1);
+		ll_append(cl.aureader_list, &r2);
+
+		ep.caid[0] = 0x18;
+		ep.caid[1] = 0x05;
+		ep.emmlen = 30;
+		ep.emm[0] = 0x82;
+		ep.emm[1] = 0x70;
+		ep.emm[2] = 27; /* SCT_LEN == 30 */
+		ep.emm[10] = 0x11;
+		ep.emm[12] = 0x22;
+		ep.skip_filter_check = 1;
+
+		do_emm(&cl, &ep);
+		ll_destroy(&cl.aureader_list);
+
+		if(test_emm_iso.r1_calls != 1 || test_emm_iso.r2_calls != 1)
+		{
+			test_failf("mode=%d: expected both readers invoked (r1=%d r2=%d)",
+				mode, test_emm_iso.r1_calls, test_emm_iso.r2_calls);
+			failures++;
+		}
+		else if(mode == 1)
+		{
+			if(test_emm_iso.r2_seen_len != 30 ||
+			   test_emm_iso.r2_seen_byte10 != 0x11 ||
+			   test_emm_iso.r2_seen_byte12 != 0x22 ||
+			   ep.emmlen != 30 || ep.emm[10] != 0x11 || ep.emm[12] != 0x22)
+			{
+				test_failf("per-reader isolation failed: r2=(len=%d b10=%02X b12=%02X) ep=(len=%d b10=%02X b12=%02X)",
+					test_emm_iso.r2_seen_len, test_emm_iso.r2_seen_byte10, test_emm_iso.r2_seen_byte12,
+					ep.emmlen, ep.emm[10], ep.emm[12]);
+				failures++;
+			}
+		}
+		else
+		{
+			if(test_emm_iso.r2_seen_len != 23 ||
+			   test_emm_iso.r2_seen_byte10 != 0xAA ||
+			   test_emm_iso.r2_seen_byte12 != 0xBB)
+			{
+				test_failf("legacy shared mode changed unexpectedly: r2=(len=%d b10=%02X b12=%02X)",
+					test_emm_iso.r2_seen_len, test_emm_iso.r2_seen_byte10, test_emm_iso.r2_seen_byte12);
+				failures++;
+			}
+		}
+	}
+
+	return failures;
+}
+
+#ifdef READER_NAGRA
+static int run_tiger_emm_config_tests(void)
+{
+	int failures = 0;
+	struct s_reader rdr;
+	struct s_client cl;
+	EMM_PACKET ep;
+	char hex192[193];
+	char hex2048[2049];
+	char v0[] = "0", v1[] = "1", v2[] = "2", v99[] = "99", vm1[] = "-1", vshort[] = "1234";
+	uint32_t gen0, gen1, gen2;
+
+	memset(&rdr, 0, sizeof(rdr));
+	memset(&cl, 0, sizeof(cl));
+	memset(&ep, 0, sizeof(ep));
+	reader_set_defaults(&rdr);
+
+	if(rdr.tiger_emm_reassembly != 0 || rdr.tiger_save_emm != 1 || rdr.tiger_cfg_gen != 0)
+	{
+		test_failf("unexpected defaults: enable=%d save=%d gen=%u",
+			rdr.tiger_emm_reassembly, rdr.tiger_save_emm, rdr.tiger_cfg_gen);
+		failures++;
+	}
+
+	/* tiger_save_emm clamping and default preservation */
+	chk_reader("tiger_save_emm", v0, &rdr);
+	if(rdr.tiger_save_emm != 0) { test_failf("tiger_save_emm=0 failed (%d)", rdr.tiger_save_emm); failures++; }
+	chk_reader("tiger_save_emm", v2, &rdr);
+	if(rdr.tiger_save_emm != 2) { test_failf("tiger_save_emm=2 failed (%d)", rdr.tiger_save_emm); failures++; }
+	chk_reader("tiger_save_emm", v99, &rdr);
+	if(rdr.tiger_save_emm != 1) { test_failf("tiger_save_emm=99 should normalize to 1 (%d)", rdr.tiger_save_emm); failures++; }
+	chk_reader("tiger_save_emm", vm1, &rdr);
+	if(rdr.tiger_save_emm != 1) { test_failf("tiger_save_emm=-1 should normalize to 1 (%d)", rdr.tiger_save_emm); failures++; }
+
+	/* tiger_emm_reassembly generation bump only on actual change */
+	gen0 = rdr.tiger_cfg_gen;
+	chk_reader("tiger_emm_reassembly", v1, &rdr);
+	gen1 = rdr.tiger_cfg_gen;
+	if(rdr.tiger_emm_reassembly != 1 || gen1 == gen0)
+	{
+		test_failf("enable toggle failed: val=%d gen0=%u gen1=%u", rdr.tiger_emm_reassembly, gen0, gen1);
+		failures++;
+	}
+	chk_reader("tiger_emm_reassembly", v1, &rdr);
+	if(rdr.tiger_cfg_gen != gen1)
+	{
+		test_failf("re-submitting unchanged enable bumped gen (%u -> %u)", gen1, rdr.tiger_cfg_gen);
+		failures++;
+	}
+	chk_reader("tiger_emm_reassembly", v0, &rdr);
+	gen2 = rdr.tiger_cfg_gen;
+	if(rdr.tiger_emm_reassembly != 0 || gen2 == gen1)
+	{
+		test_failf("disable toggle failed: val=%d gen1=%u gen2=%u", rdr.tiger_emm_reassembly, gen1, gen2);
+		failures++;
+	}
+
+	/* tiger_rsakey & tiger_t0 parsing, unchanged re-submit, and invalid input clearing */
+	memset(hex192, 'A', 192);
+	hex192[192] = '\0';
+	memset(hex2048, '5', 2048);
+	hex2048[2048] = '\0';
+
+	chk_reader("tiger_rsakey", hex192, &rdr);
+	gen1 = rdr.tiger_cfg_gen;
+	if(rdr.rsa_mod_tiger_length != 96 || rdr.rsa_mod_tiger[0] != 0xAA || rdr.rsa_mod_tiger[95] != 0xAA)
+	{
+		test_failf("tiger_rsakey valid parse failed (len=%u)", rdr.rsa_mod_tiger_length);
+		failures++;
+	}
+	chk_reader("tiger_rsakey", hex192, &rdr);
+	if(rdr.tiger_cfg_gen != gen1)
+	{
+		test_failf("unchanged tiger_rsakey bumped gen (%u -> %u)", gen1, rdr.tiger_cfg_gen);
+		failures++;
+	}
+	chk_reader("tiger_rsakey", vshort, &rdr);
+	if(rdr.rsa_mod_tiger_length != 0 || rdr.rsa_mod_tiger[0] != 0 || rdr.tiger_cfg_gen == gen1)
+	{
+		test_failf("short tiger_rsakey should clear and bump gen (len=%u)", rdr.rsa_mod_tiger_length);
+		failures++;
+	}
+
+	chk_reader("tiger_t0", hex2048, &rdr);
+	gen1 = rdr.tiger_cfg_gen;
+	if(rdr.tiger_t0_length != 1024 || rdr.tiger_t0[0] != 0x55 || rdr.tiger_t0[1023] != 0x55)
+	{
+		test_failf("tiger_t0 valid parse failed (len=%u)", rdr.tiger_t0_length);
+		failures++;
+	}
+	chk_reader("tiger_t0", hex2048, &rdr);
+	if(rdr.tiger_cfg_gen != gen1)
+	{
+		test_failf("unchanged tiger_t0 bumped gen (%u -> %u)", gen1, rdr.tiger_cfg_gen);
+		failures++;
+	}
+
+	/* Verify public reader_nagra cardsystem contract and safe no-csystem_data behavior */
+	const struct s_cardsystem *cs = get_cardsystem_by_caid(0x1805);
+	if(!cs || !cs->do_emm_reassembly || !cs->emm_reassembly_per_reader || !cs->card_done || !cs->do_emm)
+	{
+		test_failf("reader_nagra cardsystem metadata incomplete");
+		failures++;
+	}
+	else
+	{
+		ep.emmlen = 145;
+		ep.emm[0] = 0x82;
+		ep.emm[1] = 0x70;
+		ep.emm[2] = 142;
+		if(cs->do_emm_reassembly(&rdr, &cl, &ep) != 1 || cl.tiger_rass != NULL)
+		{
+			test_failf("uninitialized reader should pass through without allocating tiger_rass");
+			failures++;
+		}
+		if(cs->do_emm(&rdr, &ep) != ERROR)
+		{
+			test_failf("do_emm with NULL csystem_data should return ERROR");
+			failures++;
+		}
+	}
+
+	NULLFREE(cl.tiger_rass);
+	return failures;
+}
+
+/* Mock cardreader + synthetic Tiger card init & full F1-F8 regression suite */
+struct test_tiger_mock_ctx {
+	uint8_t d1_ct_var[88];
+	uint8_t d1_ct_fija[120];
+	uint8_t irdinfo_provid[2];
+	int emm_cmd_calls;
+	uint8_t last_apdu[256];
+	uint16_t last_apdu_len;
+};
+
+static int32_t test_tiger_mock_card_write(struct s_reader *reader, const uint8_t *cmd,
+                                          uint8_t *rsp, uint16_t *lr, int32_t cmd_len)
+{
+	struct test_tiger_mock_ctx *ctx = reader->crdr_data;
+	if(!ctx || cmd_len < 7)
+		{ return 1; }
+
+	if(cmd[5] == 0xD1)
+	{
+		memset(rsp, 0, 0xD2 + 2);
+		rsp[0] = 0x51;
+		memcpy(rsp + 2, ctx->d1_ct_var, 88);
+		memcpy(rsp + 90, ctx->d1_ct_fija, 120);
+		rsp[0xD2] = 0x90;
+		rsp[0xD3] = 0x00;
+		*lr = 0xD2 + 2;
+		return 0;
+	}
+	if(cmd[5] == 0xD2)
+	{
+		memset(rsp, 0, 5);
+		rsp[0] = 0x52;
+		rsp[2] = 0x00;
+		rsp[3] = 0x90;
+		rsp[4] = 0x00;
+		*lr = 5;
+		return 0;
+	}
+	if(cmd[5] == 0xC0 || cmd[5] == 0x12 || cmd[5] == 0x22 || cmd[5] == 0xD0)
+	{
+		uint16_t rlen = cmd[cmd_len - 1];
+		uint8_t res = (cmd[5] == 0xC0) ? 0xB0 :
+		              (cmd[5] == 0x12) ? 0x92 :
+		              (cmd[5] == 0x22) ? 0xA2 : 0x50;
+		memset(rsp, 0, (size_t)rlen + 2);
+		rsp[0] = res;
+		if(cmd[5] == 0x22 && rlen >= 12)
+		{
+			rsp[7] = ctx->irdinfo_provid[0];
+			rsp[8] = ctx->irdinfo_provid[1];
+			rsp[11] = 0x05;
+		}
+		rsp[rlen] = 0x90;
+		rsp[rlen + 1] = 0x00;
+		*lr = (uint16_t)(rlen + 2);
+		return 0;
+	}
+
+	ctx->emm_cmd_calls++;
+	ctx->last_apdu_len = (uint16_t)cmd_len;
+	if(cmd_len <= (int32_t)sizeof(ctx->last_apdu))
+		{ memcpy(ctx->last_apdu, cmd, (size_t)cmd_len); }
+	memset(rsp, 0, 0x16 + 2);
+	rsp[0] = 0x53;
+	rsp[0x16] = 0x90;
+	rsp[0x17] = 0x00;
+	*lr = 0x16 + 2;
+	return 0;
+}
+
+static void test_tiger_idea_sig(uint8_t *sig, const uint8_t *vkey, const uint8_t *msg, int32_t len)
+{
+	IDEA_KEY_SCHEDULE ks;
+	uint8_t v[8], b200[16], b0f0[8];
+	int32_t i, j;
+	memcpy(b200, vkey, 16);
+	for(i = 0; i < len; i += 8)
+	{
+		idea_set_encrypt_key(b200, &ks);
+		memset(v, 0, 8);
+		idea_cbc_encrypt(msg + i, b0f0, 8, &ks, v, IDEA_DECRYPT);
+		for(j = 7; j >= 0; j--) { b0f0[j] ^= msg[i + j]; }
+		memcpy(b200, b0f0, 8);
+		memcpy(b200 + 8, b0f0, 8);
+	}
+	memcpy(sig, b0f0, 8);
+}
+
+static bool test_tiger_bn_sub_power2(uint8_t *out, int32_t out_len, int32_t bit_pos, const uint8_t *sub_val, int32_t sub_len)
+{
+	bool ok = false;
+	BN_CTX *ctx = BN_CTX_new();
+	BIGNUM *p2 = BN_new();
+	BIGNUM *sv = BN_bin2bn(sub_val, sub_len, NULL);
+	BIGNUM *res = BN_new();
+	if(ctx && p2 && sv && res &&
+	   BN_set_bit(p2, bit_pos) &&
+	   BN_sub(res, p2, sv))
+	{
+		int32_t nb = BN_num_bytes(res);
+		if(nb >= 0 && nb <= out_len)
+		{
+			memset(out, 0, (size_t)out_len);
+			BN_bn2bin(res, out + (out_len - nb));
+			ok = true;
+		}
+	}
+	BN_free(res);
+	BN_free(sv);
+	BN_free(p2);
+	BN_CTX_free(ctx);
+	return ok;
+}
+
+static bool test_tiger_build_atr(ATR *atr, bool is_tiger)
+{
+	uint8_t raw[ATR_MAX_SIZE] = {
+		0x3F, 0xFF, 0x95, 0x00, 0xFF, 0x91, 0x81, 0x71, 0xFE, 0x47, 0x00,
+		'T', 'I', 'G', 'E', 'R', '0', '0', '3', ' ', 'R', 'e', 'v', '2', '5', '0', 0x00
+	};
+	size_t i;
+	uint8_t tck = 0;
+	if(!is_tiger)
+		{ memcpy(raw + 11, "DNASP142", 8); }
+	for(i = 1; i < 26; i++) { tck ^= raw[i]; }
+	raw[26] = tck;
+	return (ATR_InitFromArray(atr, raw, 27) == ATR_OK);
+}
+
+static bool test_tiger_init_reader(struct s_reader *rdr, struct test_tiger_mock_ctx *ctx,
+                                   const struct s_cardreader *crdr, const struct s_cardsystem *cs,
+                                   const char *label, uint8_t provid0, uint8_t provid1,
+                                   int enable, bool highbit_tables)
+{
+	uint8_t parte_var[88], d1_mod[88], parte_fija[120], tmp[104], idea_key[16], sig[8];
+	char hex192[193], hex2048[2049];
+	char v_en[2];
+	ATR atr;
+
+	memset(rdr, 0, sizeof(*rdr));
+	memset(ctx, 0, sizeof(*ctx));
+	reader_set_defaults(rdr);
+	snprintf(rdr->label, sizeof(rdr->label), "%s", label);
+	rdr->crdr = crdr;
+	rdr->crdr_data = ctx;
+
+	/* parte_variable -> d1_mod = 2^680 - parte_variable; CT1 = 2^40 (reversed in D1 response) */
+	memset(parte_var, 0, sizeof(parte_var));
+	parte_var[73] = provid0;
+	parte_var[74] = provid1;
+	parte_var[76] = 0x05;
+	ctx->irdinfo_provid[0] = provid0;
+	ctx->irdinfo_provid[1] = provid1;
+	if(!test_tiger_bn_sub_power2(d1_mod, sizeof(d1_mod), 680, parte_var, sizeof(parte_var)))
+		{ return false; }
+	ctx->d1_ct_var[5] = 0x01; /* reverses to byte 82 = 2^40 */
+
+	/* parte_fija -> rsa_mod = 2^952 - parte_fija; CT = 2^56 */
+	memset(parte_fija, 0, sizeof(parte_fija));
+	memcpy(parte_fija + 23, d1_mod, 88);
+	memset(tmp, 0, sizeof(tmp));
+	memcpy(tmp + 4, parte_fija + 11, 100);
+	memset(idea_key, 0x37, sizeof(idea_key));
+	test_tiger_idea_sig(sig, idea_key, tmp, sizeof(tmp));
+	memcpy(parte_fija + 111, sig, 8);
+	if(!test_tiger_bn_sub_power2(rdr->rsa_mod, 120, 952, parte_fija, sizeof(parte_fija)))
+		{ return false; }
+	rdr->rsa_mod_length = 120;
+	ctx->d1_ct_fija[120 - 8] = 0x01; /* 2^56 */
+
+	/* Configure Tiger parameters via public chk_reader() */
+	memset(hex192, 'F', 192);
+	hex192[192] = '\0';
+	chk_reader("tiger_rsakey", hex192, rdr);
+
+	memset(hex192, '0', 192);
+	if(highbit_tables) { memcpy(hex192, "807F00FF", 8); }
+	chk_reader("tiger_round_keys", hex192, rdr);
+
+	memset(hex2048, '0', 2048);
+	hex2048[2048] = '\0';
+	if(highbit_tables) { memcpy(hex2048, "80000001", 8); }
+	chk_reader("tiger_t0", hex2048, rdr);
+	if(highbit_tables) { memcpy(hex2048, "FFFEFDFC", 8); }
+	chk_reader("tiger_t1", hex2048, rdr);
+	memset(hex2048, '0', 8);
+	chk_reader("tiger_t2", hex2048, rdr);
+	chk_reader("tiger_t3", hex2048, rdr);
+
+	v_en[0] = enable ? '1' : '0';
+	v_en[1] = '\0';
+	chk_reader("tiger_emm_reassembly", v_en, rdr);
+
+	if(!test_tiger_build_atr(&atr, true))
+		{ return false; }
+	return (cs->card_init(rdr, &atr) == OK);
+}
+
+static void test_tiger_make_frag(EMM_PACKET *ep, int id, int len, uint8_t b1_hi, uint16_t meta_seed)
+{
+	int body = len - 3;
+	memset(ep, 0, sizeof(*ep));
+	ep->type = GLOBAL;
+	ep->emmlen = (int16_t)len;
+	ep->emm[0] = 0x82;
+	ep->emm[1] = (uint8_t)((b1_hi & 0xF0) | ((body >> 8) & 0x0F));
+	ep->emm[2] = (uint8_t)(body & 0xFF);
+	ep->emm[8] = 0xD3;
+	ep->emm[9] = 0x87;
+	ep->emm[16] = 0xBD;
+	ep->emm[17] = (uint8_t)id;
+	if(id == 0)
+	{
+		ep->emm[20] = (uint8_t)(meta_seed >> 8);
+		ep->emm[21] = (uint8_t)(meta_seed & 0xFF);
+	}
+}
+
+static int run_tiger_emm_reassembly_tests(void)
+{
+	static const struct s_cardreader mock_crdr = {
+		.desc = "test-tiger-mock",
+		.card_write = test_tiger_mock_card_write,
+	};
+	const struct s_cardsystem *cs = get_cardsystem_by_caid(0x1805);
+	struct s_reader r1, r2, r_dis;
+	struct test_tiger_mock_ctx ctx1, ctx2, ctx_dis;
+	struct s_client c1, c2;
+	EMM_PACKET ep, orig;
+	char tmpdir[] = "/tmp/oscam-tiger-test-XXXXXX";
+	char *saved_emmlogdir = cfg.emmlogdir;
+	char p1[256] = "", p2[256] = "";
+	char v0[] = "0", v1[] = "1", v2[] = "2";
+	int failures = 0;
+	int i;
+
+	memset(&r1, 0, sizeof(r1));
+	memset(&r2, 0, sizeof(r2));
+	memset(&r_dis, 0, sizeof(r_dis));
+	memset(&c1, 0, sizeof(c1));
+	memset(&c2, 0, sizeof(c2));
+
+	if(!cs || !cs->card_init || !cs->card_info || !cs->card_done || !cs->do_emm_reassembly || !cs->do_emm)
+	{
+		test_failf("reader_nagra cardsystem missing required callbacks");
+		return 1;
+	}
+
+	if(!mkdtemp(tmpdir))
+	{
+		test_failf("mkdtemp failed");
+		return 1;
+	}
+	cfg.emmlogdir = tmpdir;
+	snprintf(p1, sizeof(p1), "%s/t_r1_stb_emm.log", tmpdir);
+	snprintf(p2, sizeof(p2), "%s/t_r2_stb_emm.log", tmpdir);
+
+	/* F8 UBSan check via real card_init with 0x80/0xFF leading table bytes */
+	if(!test_tiger_init_reader(&r_dis, &ctx_dis, &mock_crdr, cs, "t_ubsan", 0x8D, 0x11, 1, true))
+	{
+		test_failf("card_init with high-bit Tiger tables failed");
+		failures++;
+	}
+	cs->card_done(&r_dis);
+	NULLFREE(r_dis.csystem_data);
+
+	/* F3: disabled reader must not initialize tiger_state and must pass through */
+	if(!test_tiger_init_reader(&r_dis, &ctx_dis, &mock_crdr, cs, "t_dis", 0x8D, 0x11, 0, false))
+	{
+		test_failf("card_init for disabled Tiger reader failed");
+		failures++;
+	}
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	if(cs->do_emm_reassembly(&r_dis, &c1, &ep) != 1 || c1.tiger_rass != NULL)
+	{
+		test_failf("F3: disabled reader consumed fragment or allocated tiger_rass");
+		failures++;
+	}
+	cs->card_done(&r_dis);
+	NULLFREE(r_dis.csystem_data);
+
+	/* Initialize two active Tiger readers and run normal card_info() startup lifecycle */
+	if(!test_tiger_init_reader(&r1, &ctx1, &mock_crdr, cs, "t_r1", 0x8D, 0x11, 1, false) ||
+	   !test_tiger_init_reader(&r2, &ctx2, &mock_crdr, cs, "t_r2", 0x9E, 0x22, 1, false))
+	{
+		test_failf("card_init for active Tiger readers failed");
+		failures++;
+		goto cleanup;
+	}
+	/* Exercise normal startup lifecycle: card_init() -> card_info() -> do_emm_reassembly() on both nagra_read modes.
+	   Update r2's IRDINFO provider during card_info() to verify tiger_state stays in sync with live reader->prid[0]. */
+	r1.nagra_read = 1;
+	r2.nagra_read = 0;
+	ctx2.irdinfo_provid[0] = 0x9E;
+	ctx2.irdinfo_provid[1] = 0x23;
+	if(cs->card_info(&r1) != OK || cs->card_info(&r2) != OK)
+	{
+		test_failf("card_info after card_init failed");
+		failures++;
+		goto cleanup;
+	}
+	if(!r1.tiger_state || !r2.tiger_state ||
+	   r2.prid[0][2] != 0x9E || r2.prid[0][3] != 0x23)
+	{
+		test_failf("card_info() lost tiger_state or failed to update r2 provid");
+		failures++;
+		goto cleanup;
+	}
+
+	/* F1: malformed fragments (alternate header + short total < 375, inconsistent len, > 512, 3x512 overflow, bad id, non-BD pass-through) */
+	for(i = 0; i < 3; i++)
+	{
+		test_tiger_make_frag(&ep, i, 52, (i == 0) ? 0x00 : 0xF0, 588);
+		if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0)
+		{
+			test_failf("F1: 52-byte incomplete assembly should be rejected");
+			failures++;
+		}
+	}
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	ep.emmlen = 100;
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0) { test_failf("F1: inconsistent sct_len accepted"); failures++; }
+
+	test_tiger_make_frag(&ep, 0, 513, 0x70, 588);
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0) { test_failf("F1: >512 fragment accepted"); failures++; }
+
+	for(i = 0; i < 3; i++)
+	{
+		test_tiger_make_frag(&ep, i, 512, 0x70, 588);
+		if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0) { test_failf("F1: 3x512 overflow accepted"); failures++; }
+	}
+	test_tiger_make_frag(&ep, 5, 145, 0x70, 588);
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0) { test_failf("F1: invalid frag_id passed through"); failures++; }
+
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	ep.emm[16] = 0x55; /* non-0xBD */
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 1) { test_failf("F1: unrelated EMM blocked"); failures++; }
+
+	/* F2: invalid decoded lengths (0, 4, 151) must reject and leave ep untouched */
+	{
+		uint16_t bad_seeds[3] = { 321, 591, 107 };
+		int k;
+		for(k = 0; k < 3; k++)
+		{
+			for(i = 0; i < 3; i++)
+			{
+				test_tiger_make_frag(&ep, i, 145, 0x70, bad_seeds[k]);
+				orig = ep;
+				if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0 ||
+				   (i == 2 && memcmp(&ep, &orig, sizeof(ep)) != 0))
+				{
+					test_failf("F2: bad decoded len seed=%u was not cleanly rejected", bad_seeds[k]);
+					failures++;
+				}
+			}
+		}
+	}
+
+	/* F5 + F7: valid 0x8A assembly (145 bytes), exact saved bytes, exact do_emm() APDU, and independent reader save */
+	unlink(p1);
+	unlink(p2);
+	for(i = 0; i < 3; i++)
+	{
+		test_tiger_make_frag(&ep, i, 145, 0x70, 588); /* decoded_len = 0x8A */
+		int rc = cs->do_emm_reassembly(&r1, &c1, &ep);
+		if((i < 2 && rc != 0) || (i == 2 && rc != 1))
+		{
+			test_failf("F5: valid 0x8A assembly failed at frag %d (rc=%d)", i, rc);
+			failures++;
+		}
+	}
+	if(ep.emmlen != 145 || SCT_LEN(ep.emm) != 145 ||
+	   ep.emm[0] != 0x82 || ep.emm[1] != 0x70 || ep.emm[2] != 0x8E ||
+	   ep.emm[9] != 0x87 || ep.emm[10] != 0x8D || ep.emm[11] != 0x11)
+	{
+		test_failf("F5: rebuilt 0x8A packet header/len mismatch (emmlen=%d sct=%d cmdlen=%02X)",
+			ep.emmlen, SCT_LEN(ep.emm), ep.emm[9]);
+		failures++;
+	}
+	else
+	{
+		FILE *f = fopen(p1, "r");
+		char line[512] = {0}, expect[512];
+		if(!f || !fgets(line, sizeof(line), f))
+		{
+			test_failf("F7: expected saved EMM log %s", p1);
+			failures++;
+		}
+		else
+		{
+			size_t n = strlen(line);
+			while(n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) { line[--n] = '\0'; }
+			cs_hexdump(0, ep.emm, ep.emmlen, expect, sizeof(expect));
+			if(strcmp(line, expect) != 0)
+			{
+				test_failf("F5/F7: saved log bytes disagree with rebuilt EMM");
+				failures++;
+			}
+		}
+		if(f) { fclose(f); }
+
+		/* Verify nagra2_do_emm() sends exact 133-byte payload (ilen=0x8C, dlen=0x8A) */
+		ctx1.emm_cmd_calls = 0;
+		if(cs->do_emm(&r1, &ep) != OK || ctx1.emm_cmd_calls != 1 ||
+		   ctx1.last_apdu[4] != 0x8C || ctx1.last_apdu[6] != 0x8A ||
+		   memcmp(ctx1.last_apdu + 12, ep.emm + 12, 133) != 0)
+		{
+			test_failf("F2/F5: nagra2_do_emm APDU mismatch (calls=%d ilen=%02X dlen=%02X)",
+				ctx1.emm_cmd_calls, ctx1.last_apdu[4], ctx1.last_apdu[6]);
+			failures++;
+		}
+	}
+
+	/* F2: raw nagra2_do_emm() bounds checks */
+	ctx1.emm_cmd_calls = 0;
+	memset(&ep, 0, sizeof(ep));
+	ep.emmlen = 11;
+	if(cs->do_emm(&r1, &ep) != ERROR || ctx1.emm_cmd_calls != 0) { test_failf("F2: raw short EMM accepted"); failures++; }
+	ep.emmlen = 200;
+	ep.emm[0] = 0x82; ep.emm[1] = 0x70; ep.emm[2] = 197;
+	ep.emm[8] = 0xD3; ep.emm[9] = 148; ep.emm[10] = 0x8D; ep.emm[11] = 0x11;
+	if(cs->do_emm(&r1, &ep) != ERROR || ctx1.emm_cmd_calls != 0) { test_failf("F2: raw cmd_len=148 overflow accepted"); failures++; }
+	ep.emm[9] = 1;
+	if(cs->do_emm(&r1, &ep) != ERROR || ctx1.emm_cmd_calls != 0) { test_failf("F2: raw cmd_len=1 underflow accepted"); failures++; }
+
+	/* F7: mode 1 unchanged suppresses r1, while r2 saves independently, and failed write retries */
+	unlink(p1);
+	for(i = 0; i < 3; i++)
+	{
+		test_tiger_make_frag(&ep, i, 145, 0x70, 588);
+		(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+	}
+	if(access(p1, F_OK) == 0) { test_failf("F7: mode 1 should suppress unchanged write on r1"); failures++; }
+
+	for(i = 0; i < 3; i++)
+	{
+		test_tiger_make_frag(&ep, i, 145, 0x70, 588);
+		(void)cs->do_emm_reassembly(&r2, &c1, &ep);
+	}
+	ctx2.emm_cmd_calls = 0;
+	if(access(p2, F_OK) != 0 ||
+	   ep.emm[10] != 0x9E || ep.emm[11] != 0x23 ||
+	   cs->do_emm(&r2, &ep) != OK || ctx2.emm_cmd_calls != 1)
+	{
+		test_failf("F7/provid: r2 independent save or post-card_info do_emm failed (prov=%02X%02X calls=%d)",
+			ep.emm[10], ep.emm[11], ctx2.emm_cmd_calls);
+		failures++;
+	}
+
+	/* Failed write must preserve existing destination contents and remain retryable */
+	{
+		char before_hex[512] = {0}, after_fail_hex[512] = {0}, after_retry_hex[512] = {0}, expect_107[512] = {0};
+		FILE *f;
+		size_t n;
+
+		/* Force rewrite of p1 using mode 2 so p1 definitely exists with the 145-byte EMM */
+		chk_reader("tiger_save_emm", v2, &r1);
+		for(i = 0; i < 3; i++)
+		{
+			test_tiger_make_frag(&ep, i, 145, 0x70, 588);
+			(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+		}
+		f = fopen(p1, "r");
+		if(!f || !fgets(before_hex, sizeof(before_hex), f))
+		{
+			test_failf("F7: failed to seed p1 before failed-write preservation test");
+			failures++;
+		}
+		if(f) { fclose(f); }
+		n = strlen(before_hex);
+		while(n > 0 && (before_hex[n - 1] == '\n' || before_hex[n - 1] == '\r')) { before_hex[--n] = '\0'; }
+		if(n != 145 * 2)
+		{
+			test_failf("F7: seeded p1 unexpected hex length (%zu)", n);
+			failures++;
+		}
+
+		/* Switch to mode 1 and block temp creation via read-only directory (non-root) */
+		chk_reader("tiger_save_emm", v1, &r1);
+		if(geteuid() != 0 && chmod(tmpdir, 0500) == 0)
+		{
+			for(i = 0; i < 3; i++)
+			{
+				test_tiger_make_frag(&ep, i, 145, 0x70, 39);
+				(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+			}
+			(void)chmod(tmpdir, 0700);
+
+			f = fopen(p1, "r");
+			if(!f || !fgets(after_fail_hex, sizeof(after_fail_hex), f))
+			{
+				test_failf("F7: p1 unreadable after failed atomic save");
+				failures++;
+			}
+			if(f) { fclose(f); }
+			n = strlen(after_fail_hex);
+			while(n > 0 && (after_fail_hex[n - 1] == '\n' || after_fail_hex[n - 1] == '\r')) { after_fail_hex[--n] = '\0'; }
+			if(strcmp(after_fail_hex, before_hex) != 0)
+			{
+				test_failf("F7: failed save altered existing p1 contents");
+				failures++;
+			}
+		}
+
+		/* Retry seed=39 (107 bytes) must succeed and replace p1 with exact rebuilt bytes */
+		for(i = 0; i < 3; i++)
+		{
+			test_tiger_make_frag(&ep, i, 145, 0x70, 39);
+			(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+		}
+		cs_hexdump(0, ep.emm, ep.emmlen, expect_107, sizeof(expect_107));
+		f = fopen(p1, "r");
+		if(!f || !fgets(after_retry_hex, sizeof(after_retry_hex), f))
+		{
+			test_failf("F7: p1 missing after retry");
+			failures++;
+		}
+		if(f) { fclose(f); }
+		n = strlen(after_retry_hex);
+		while(n > 0 && (after_retry_hex[n - 1] == '\n' || after_retry_hex[n - 1] == '\r')) { after_retry_hex[--n] = '\0'; }
+		if(ep.emmlen != 107 || SCT_LEN(ep.emm) != 107 || strcmp(after_retry_hex, expect_107) != 0)
+		{
+			test_failf("F7/F5: retry after failed save did not write exact 107-byte EMM (emmlen=%d)", ep.emmlen);
+			failures++;
+		}
+	}
+
+	/* F4: provider change during pending assembly must invalidate stale fragments */
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r2, &c1, &ep);
+	test_tiger_make_frag(&ep, 1, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r2, &c1, &ep);
+	ctx2.irdinfo_provid[1] = 0x24;
+	if(cs->card_info(&r2) != OK)
+	{
+		test_failf("F4: card_info provider update failed");
+		failures++;
+	}
+	test_tiger_make_frag(&ep, 2, 145, 0x70, 588);
+	if(cs->do_emm_reassembly(&r2, &c1, &ep) != 0)
+	{
+		test_failf("F4: fragments collected before provider change should not complete after change");
+		failures++;
+	}
+
+	/* F4: cross-reader isolation, duplicate non-refreshing expiry, conflict reset, and live disable */
+	chk_reader("tiger_save_emm", v0, &r1);
+	chk_reader("tiger_save_emm", v0, &r2);
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+	test_tiger_make_frag(&ep, 1, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r2, &c1, &ep);
+	/* Backdate first_update on r1's slot, send duplicate frag 0 -> duplicate must NOT refresh first_update */
+	if(c1.tiger_rass)
+	{
+		int s;
+		for(s = 0; s < TIGER_EMM_MAX_SLOTS; s++)
+		{
+			if(c1.tiger_rass->slots[s].emm_frag_mask == 0x01)
+			{
+				struct timeb orig_first = c1.tiger_rass->slots[s].first_update;
+				orig_first.time -= 15;
+				c1.tiger_rass->slots[s].first_update = orig_first;
+				test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+				(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+				if(c1.tiger_rass->slots[s].first_update.time != orig_first.time)
+				{
+					test_failf("F4: duplicate fragment refreshed first_update timestamp");
+					failures++;
+				}
+				break;
+			}
+		}
+	}
+
+	/* Unchanged tiger_emm_reassembly=1 must NOT pause active reassembly */
+	chk_reader("tiger_emm_reassembly", v1, &r1);
+	test_tiger_make_frag(&ep, 1, 145, 0x70, 588);
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 0) { test_failf("F3: unchanged enable disrupted active reassembly"); failures++; }
+	test_tiger_make_frag(&ep, 2, 145, 0x70, 588);
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 1) { test_failf("F3: unchanged enable prevented completion"); failures++; }
+
+	/* F4: >30-second slot expiry must discard stale pending fragments */
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+	test_tiger_make_frag(&ep, 1, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+	if(c1.tiger_rass)
+	{
+		int s;
+		int expired_slot = -1;
+		for(s = 0; s < TIGER_EMM_MAX_SLOTS; s++)
+		{
+			if(c1.tiger_rass->slots[s].emm_frag_mask == 0x03)
+			{
+				c1.tiger_rass->slots[s].first_update.time -= 35;
+				expired_slot = s;
+				break;
+			}
+		}
+		test_tiger_make_frag(&ep, 2, 145, 0x70, 588);
+		if(expired_slot < 0 ||
+		   cs->do_emm_reassembly(&r1, &c1, &ep) != 0 ||
+		   c1.tiger_rass->slots[expired_slot].emm_frag_mask != 0x04)
+		{
+			test_failf("F4: expired slot (>30s) was not cleared before storing new fragment");
+			failures++;
+		}
+	}
+
+	/* Live disable invalidates pending fragments and passes through */
+	test_tiger_make_frag(&ep, 0, 145, 0x70, 588);
+	(void)cs->do_emm_reassembly(&r1, &c1, &ep);
+	chk_reader("tiger_emm_reassembly", v0, &r1);
+	test_tiger_make_frag(&ep, 1, 145, 0x70, 588);
+	if(cs->do_emm_reassembly(&r1, &c1, &ep) != 1) { test_failf("F3: live disable did not pass through"); failures++; }
+
+cleanup:
+	NULLFREE(c1.tiger_rass);
+	NULLFREE(c2.tiger_rass);
+	cs->card_done(&r1);
+	NULLFREE(r1.csystem_data);
+	cs_clear_entitlement(&r1);
+	ll_destroy(&r1.ll_entitlements);
+	cs->card_done(&r2);
+	NULLFREE(r2.csystem_data);
+	cs_clear_entitlement(&r2);
+	ll_destroy(&r2.ll_entitlements);
+	if(p1[0]) { unlink(p1); }
+	if(p2[0]) { unlink(p2); }
+	rmdir(tmpdir);
+	cfg.emmlogdir = saved_emmlogdir;
+	return failures;
+}
+#endif
+
+/* ========================================================================= */
 /*  Entry point                                                              */
 /* ========================================================================= */
 
@@ -7756,6 +8658,11 @@ int run_all_tests(void)
 	failures += run_suite("reader: reset cancel & eject",  run_cardreader_reset_cancel_tests);
 #endif
 	failures += run_suite("emm: cross-reader cache dispatch", run_emm_cache_dispatch_tests);
+	failures += run_suite("emm: per-reader reassembly iso", run_emm_reassembly_isolation_tests);
+#ifdef READER_NAGRA
+	failures += run_suite("nagra: tiger config & API",     run_tiger_emm_config_tests);
+	failures += run_suite("nagra: tiger EMM reassembly",   run_tiger_emm_reassembly_tests);
+#endif
 #ifdef MODULE_NEWCAMD
 	failures += run_suite("newcamd: default provid & bounds", run_newcamd_default_provid_tests);
 #endif
