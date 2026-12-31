@@ -27,7 +27,7 @@ jobs:
           WORKFLOW_BRANCH="${{ github.ref_name }}"
           
           git remote add upstream "https://${HOST}/${REPO}"
-          git fetch upstream --prune --tags
+          git fetch upstream --prune --tags --force
           
           # Alle Branches & Tags aus streamboard.info nach GitHub spiegeln
           git push origin 'refs/remotes/upstream/*:refs/heads/*' --force
