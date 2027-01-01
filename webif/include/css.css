@@ -1,5 +1,6 @@
 /* Table of Content
 =====================================
+	# 0. THEME VARIABLES
 	# 1. RESET
 	# 2. BASIC DIVISION PAGES
 	# 3. BASIC SETTINGS
@@ -29,6 +30,182 @@
 	# 19. FILE MENU
 	# 20. OTHER SETTINGS
 ===================================== */
+/* **************** 0. THEME VARIABLES */
+:root {
+	--bg-page:#FFF;
+	--bg-surface:#EEE;
+	--bg-surface-alt:#FAFAFA;
+	--bg-header:#CCC;
+	--bg-header-strong:#AAA;
+	--bg-menu-active:#e8e8e8;
+	--bg-hover:#DDD;
+	--bg-popup:#FFF;
+	--bg-code:#f4f4f4;
+	--bg-chart:#EAEAEA;
+	--bg-table-gap:#FFF;
+	--bg-input:#FFF;
+	--bg-input-alt:#F8F8F8;
+	--bg-btn:#F8F8F8;
+	--bg-btn-hover:#F2F2F2;
+	--bg-btn-disabled:#DDD;
+	--bg-accent:#A00;
+	--bg-accent-hover:#F00;
+	--bg-enable:#0A0;
+	--bg-icon-disabled:#B0B0B0;
+	--bg-icon-disabled-hover:#CECECE;
+	--bg-badge:#F00;
+	--text-primary:#000;
+	--text-secondary:#333;
+	--text-muted:#666;
+	--text-log:#666;
+	--text-btn-disabled:#6D6C6D;
+	--text-link-hover:#FF9E5F;
+	--text-danger:#F00;
+	--text-accent-blue:blue;
+	--text-on-accent:#FFF;
+	--text-cp-label:#2F2F2F;
+	--border-default:#AAA;
+	--border-subtle:#DDD;
+	--border-strong:#000;
+	--border-footer:#CCC;
+	--border-cp-picker:#CCC;
+	--caret-color:#606060;
+	--shadow-popup:rgba(0,0,0,0.3);
+	--shadow-btn-hover:#555;
+	--logo-fill:#111111;
+	--row-e-valid:#E6FEBF;
+	--row-e-expired:#FFF3E7;
+	--row-online:#BFA;
+	--row-expired:#FBA;
+	--row-connected:#FFA;
+	--row-a:#3F0;
+	--row-c:#F1F5E6;
+	--row-s:#E1E1EF;
+	--row-r:#FFF3E7;
+	--row-r-hover:#faecdb;
+	--row-p:#FDFBE1;
+	--row-p-hover:#f4f2de;
+	--row-hover-filter:brightness(95%);
+	--sort-neutral:#D9D9D9;
+	--sort-connected:#EAEA95;
+	--sort-r-connected:#A6EA95;
+	--sort-online:#BFA;
+	--sort-expired:#EAA69F;
+	--sort-icon-both:url(data:image/gif;base64,R0lGODlhBQAIAJEAAAAAAP///yMtMP///yH5BAEAAAMALAAAAAAFAAgAAAIL3GQnuJ2f2lLI1AIAOw==);
+	--sort-icon-desc:url(data:image/gif;base64,R0lGODlhBQADAJEAAAAAAP///yMtMP///yH5BAEAAAMALAAAAAAFAAMAAAIFlD03K1sAOw==);
+	--sort-icon-asc:url(data:image/gif;base64,R0lGODlhBQADAJEAAAAAAP///yMtMP///yH5BAEAAAMALAAAAAAFAAMAAAIF3GQnuF0AOw==);
+	--graph-outer-bg:#F0F0F0;
+	--graph-bg:white;
+	--graph-btn-bg:#A9D0F5;
+	--graph-text:#000;
+	--graph-grid:gray;
+	--cp-def-bg:#DDD;
+	--cp-def-fg:#00F;
+	--cp-palette-bg:#EFEFEF;
+	--cp-palette-border:#598FEF;
+	--bar-color:green;
+	--wiki-active-bg:#ffffcc;
+	--wiki-active-outline:#ffcc00;
+	--emm-data:#000;
+	--emm-len:#00F;
+	--emm-type:#008000;
+	--emm-date:#00A0A0;
+	--emm-enc:#b22222;
+	--emm-dev:#E000E0;
+	--emm-serial:#cc7000;
+	--emm-filter:#199a8d;
+	--emm-csum:#800080;
+	--emm-ok:#009900;
+	--emm-fail:#F00000
+}
+:root[data-theme="dark"] {
+	color-scheme:dark;
+	--bg-page:#16181c;
+	--bg-surface:#21252b;
+	--bg-surface-alt:#1b1e23;
+	--bg-header:#2d323b;
+	--bg-header-strong:#3a414d;
+	--bg-menu-active:#2d323b;
+	--bg-hover:#313742;
+	--bg-popup:#22262e;
+	--bg-code:#16181c;
+	--bg-chart:#262b33;
+	--bg-table-gap:#16181c;
+	--bg-input:#1b1e23;
+	--bg-input-alt:#1b1e23;
+	--bg-btn:#2f3540;
+	--bg-btn-hover:#3a414f;
+	--bg-btn-disabled:#2a2f38;
+	--bg-accent:#b52020;
+	--bg-accent-hover:#dc3535;
+	--bg-enable:#1e8e3e;
+	--bg-icon-disabled:#525866;
+	--bg-icon-disabled-hover:#6b7280;
+	--bg-badge:#c92a2a;
+	--text-primary:#e4e7ec;
+	--text-secondary:#d0d5dd;
+	--text-muted:#a3acb9;
+	--text-log:#c8ced8;
+	--text-btn-disabled:#6b7280;
+	--text-link-hover:#ffb07c;
+	--text-danger:#ff6b6b;
+	--text-accent-blue:#6cb4ff;
+	--text-on-accent:#FFF;
+	--text-cp-label:#d0d5dd;
+	--border-default:#454c59;
+	--border-subtle:#383e4a;
+	--border-strong:#6b7280;
+	--border-footer:#383e4a;
+	--border-cp-picker:#525866;
+	--caret-color:#9aa3b2;
+	--shadow-popup:rgba(0,0,0,0.65);
+	--shadow-btn-hover:#111318;
+	--logo-fill:#e4e7ec;
+	--row-e-valid:#203622;
+	--row-e-expired:#382920;
+	--row-online:#1d3826;
+	--row-expired:#402323;
+	--row-connected:#38341c;
+	--row-a:#22451c;
+	--row-c:#232c24;
+	--row-s:#232736;
+	--row-r:#322922;
+	--row-r-hover:#3d3229;
+	--row-p:#302e20;
+	--row-p-hover:#3b3928;
+	--row-hover-filter:brightness(118%);
+	--sort-neutral:#2c313a;
+	--sort-connected:#474222;
+	--sort-r-connected:#24472f;
+	--sort-online:#24472f;
+	--sort-expired:#522b2b;
+	--sort-icon-both:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='8' viewBox='0 0 5 8'%3E%3Cpath fill='%23c8ced8' d='M2.5 0L5 3H0zM2.5 8L0 5h5z'/%3E%3C/svg%3E");
+	--sort-icon-desc:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='3' viewBox='0 0 5 3'%3E%3Cpath fill='%23c8ced8' d='M2.5 3L0 0h5z'/%3E%3C/svg%3E");
+	--sort-icon-asc:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='3' viewBox='0 0 5 3'%3E%3Cpath fill='%23c8ced8' d='M2.5 0L5 3H0z'/%3E%3C/svg%3E");
+	--graph-outer-bg:#16181c;
+	--graph-bg:#1e2228;
+	--graph-btn-bg:#2e4a6b;
+	--graph-text:#e4e7ec;
+	--graph-grid:#8b949e;
+	--cp-def-bg:#2d323b;
+	--cp-def-fg:#6cb4ff;
+	--cp-palette-bg:#22262e;
+	--cp-palette-border:#598FEF;
+	--bar-color:#3fb950;
+	--wiki-active-bg:#4a4018;
+	--wiki-active-outline:#e0a800;
+	--emm-data:#e4e7ec;
+	--emm-len:#6cb4ff;
+	--emm-type:#4ade80;
+	--emm-date:#38d9d9;
+	--emm-enc:#ff7b72;
+	--emm-dev:#f472d0;
+	--emm-serial:#f59e42;
+	--emm-filter:#4fd1c5;
+	--emm-csum:#c084fc;
+	--emm-ok:#4ade80;
+	--emm-fail:#ff6b6b
+}
 /* **************** 1. RESET  */
 * {margin:0;padding:0}
 /* **************** 2. BASIC DIVISION PAGES */
@@ -42,8 +219,8 @@ body {
 	font-family:Arial;
 	font-size:11px;
 	text-align:center;
-	background-color:#FFF;
-	color:#000;
+	background-color:var(--bg-page);
+	color:var(--text-primary);
 	text-decoration:none
 }
 /* pre_shutdown.html */
@@ -51,13 +228,13 @@ h4 {
 	font-size:18px;
 	line-height:1.3;
 	margin:20px 0;
-	color:#F00
+	color:var(--text-danger)
 }
 /* shutdown.html, autoconf.html */
 p.text-large-red {
 	font-weight:700;
 	font-size:large;
-	color:#F00
+	color:var(--text-danger)
 }
 /* file.html, script.html */
 #filename,#filesubmit {
@@ -89,26 +266,26 @@ a {
 	text-decoration:none;
 }
 a:link, a:visited, a:active {
-	color:#000
+	color:var(--text-primary)
 }
 a:hover {
-	color:#FF9E5F
+	color:var(--text-link-hover)
 }
 /* logpage_debugmenu.html */
 a.debugl:link, a.sizeml:link {
 	margin:0 1px
 }
 a.debugl:hover, a.debugs:hover, a.debugls:hover, a.sizeml:hover, a.sizemls:hover {
-	background-color:#A00;
-	color:#FFF
+	background-color:var(--bg-accent);
+	color:var(--text-on-accent)
 }
 /* module-webif.c  */
 a.debugls:link, a.sizemls:link {
 	padding:1px 2px 2px
 }
 a.debugls:link, a.debugls:visited, a.sizemls:link, a.sizemls:visited {
-	background-color:#A00;
-	color:#FFF
+	background-color:var(--bg-accent);
+	color:var(--text-on-accent)
 }
 /* cccamentitletooltip.html, foundentitlements.html, noentitlements.html and module-webif.c */
 a.tooltip,
@@ -123,7 +300,7 @@ a.tooltip1 span {
 	white-space:nowrap
 }
 a.tooltip1 {
-	color:#F00
+	color:var(--text-danger)
 }
 a.tooltip:hover span,
 a.tooltip1:hover span {
@@ -134,15 +311,15 @@ a.tooltip1:hover span {
 	padding:4px;
 	font-weight:normal;
 	text-align:left;
-	background-color:#FFF;
-	border:1px solid #000;
-	color:#000
+	background-color:var(--bg-popup);
+	border:1px solid var(--border-strong);
+	color:var(--text-primary)
 }
 a img.icon {
-	background-color:#A00
+	background-color:var(--bg-accent)
 }
 a:hover img.icon {
-	background-color:#F00
+	background-color:var(--bg-accent-hover)
 }
 td.statuscol14 a, td.statuscol16 a, td.subheadline a {
 	text-decoration:none
@@ -158,7 +335,7 @@ td.statuscol13 a {
 /* module-webif.c class for services.html */
 div.sidlistclose a {
 	padding:0 3px;
-	color:#FFF
+	color:var(--text-on-accent)
 }
 /* help link readers/servicesedit/useredit/config.html */
 form table a {
@@ -172,7 +349,7 @@ form table a {
 	white-space:nowrap;
 	display:inline-block;
 	position:relative;
-	background-color:#FFF
+	background-color:var(--bg-page)
 }
 #mainmenu li {
 	display:inline;
@@ -183,11 +360,11 @@ form table a {
 }
 li.menu a,li.menu a:hover,
 li.menu_selected a,li.menu_selected a:hover {
-	color:#000
+	color:var(--text-primary)
 }
 li.menu:hover, li.menu_selected,
 li.configmenu:hover, li.configmenu_selected {
-	background-color:#e8e8e8;
+	background-color:var(--bg-menu-active);
 }
 /* **************** 6. SUBNAV */
 #subnav {}
@@ -204,7 +381,7 @@ li.configmenu:hover, li.configmenu_selected {
 }
 li.configmenu a, li.configmenu a:hover,
 li.configmenu_selected a, li.configmenu_selected a:hover {
-	color:#000
+	color:var(--text-primary)
 }
 /* entitlements.html, readerconfig.html and user_edit.html */
 li.text_entitle {
@@ -221,7 +398,7 @@ table {
 table.status {
 	width:100%;
 	empty-cells:show;
-	background-color:#FFF
+	background-color:var(--bg-table-gap)
 }
 /* Table statusmeminfo	- in status_systeminfo.html
  * Table statususerinfo	- in status_userinfo.html
@@ -273,11 +450,11 @@ table.scanusb {}
 /* On/Off button for readers and users in readers.html and userconfig.html*/
 td.readercol0 a img.icon,
 td.usercol0 a img.icon {
-	background-color:#0A0
+	background-color:var(--bg-enable)
 }
 td.readercol0 a:hover img.icon,
 td.usercol0 a:hover img.icon {
-	background-color:#F00
+	background-color:var(--bg-accent-hover)
 }
 
 /* ------- USERS ------- */
@@ -328,15 +505,15 @@ table#cachexstats {
 td.subservice {}
 table.subservicetable {
 	width:100%;
-	background-color:#FFF;
+	background-color:var(--bg-table-gap);
 	border-spacing:0
 }
 table.subservicetable td {
-	border-top:1px solid #FFF;
-	border-left:1px solid #FFF
+	border-top:1px solid var(--bg-table-gap);
+	border-left:1px solid var(--bg-table-gap)
 }
 table.subservicetable th {
-	border-left:1px solid #FFF
+	border-left:1px solid var(--bg-table-gap)
 }
 table.subservicetable th:first-child,
 table.subservicetable td:first-child {
@@ -348,12 +525,12 @@ table.subservicetable td:first-child {
 }
 table.configreader > tbody > tr:not(.subservicetable):hover > td,
 table.configuser > tbody > tr:not(.subservicetable):hover > td {
-	background-color: #DDD;
-	color: #000;
+	background-color: var(--bg-hover);
+	color: var(--text-primary);
 }
 table.subservicetable tr:hover td {
-	background-color: #DDD;
-	color: #000
+	background-color: var(--bg-hover);
+	color: var(--text-primary)
 }
 tr.online:hover td,
 tr.offline:hover td,
@@ -378,23 +555,23 @@ table.stats tr:hover td,
 table.config tr:hover td,
 #statuscacheex tr:hover td,
 table.scanusb tr.scanusbsubhead:hover td {
-	filter: brightness(95%);
-	color: #000
+	filter: var(--row-hover-filter);
+	color: var(--text-primary)
 }
 table.scanusb tr:hover td {
-	filter: brightness(95%);
-	color: #000;
+	filter: var(--row-hover-filter);
+	color: var(--text-primary);
 }
 .scanusb td b {
-	color: red;
+	color: var(--text-danger);
 }
 tr.r:hover td {
-	background-color:#faecdb;
-	color: #000
+	background-color:var(--row-r-hover);
+	color: var(--text-primary)
 }
 tr.p:hover td {
-	background-color:#f4f2de;
-	color: #000
+	background-color:var(--row-p-hover);
+	color: var(--text-primary)
 }
 /* **************** 8. TABLE TR */
 /* for entitlement of readers */
@@ -409,35 +586,35 @@ tr.infocolswidth, tr.infocolswidth td, tr.infocolswidth th {
 	padding:0
 }
 /* rowcolors for cacheex rows in cachex depend on status */
-tr.e_valid td {background-color:#E6FEBF}
-tr.e_expired td {background-color:#FFF3E7}
+tr.e_valid td {background-color:var(--row-e-valid)}
+tr.e_expired td {background-color:var(--row-e-expired)}
 /* rowcolors for users rows in unserconfig.html depend on status */
-tr.online td.usercol6 {background-color:#BFA}
-tr.online td {background-color:#BFA}
+tr.online td.usercol6 {background-color:var(--row-online)}
+tr.online td {background-color:var(--row-online)}
 tr.offline td {}
-tr.expired td {background-color:#FBA}
-tr.connected td {background-color:#FFA}
-tr.r_undefined td {background-color:#FFA}
-tr.r_connected td {background-color:#BFA}
+tr.expired td {background-color:var(--row-expired)}
+tr.connected td {background-color:var(--row-connected)}
+tr.r_undefined td {background-color:var(--row-connected)}
+tr.r_connected td {background-color:var(--row-online)}
 /* color of button for readers and user row in readers.html and userconfig.html*/
 tr.disabled td {}
 tr.disabled td:first-child img.icon,
-tr.disabledreader td:first-child img.icon {background-color:#B0B0B0}
+tr.disabledreader td:first-child img.icon {background-color:var(--bg-icon-disabled)}
 tr.disabled td:first-child a:hover img.icon,
-tr.disabledreader td:first-child a:hover img.icon {background-color:#CECECE}
+tr.disabledreader td:first-child a:hover img.icon {background-color:var(--bg-icon-disabled-hover)}
 /* colors for status rows in status.html depend on status */
-tr.a td {background-color:#3F0}
-tr.c td {background-color:#F1F5E6}
+tr.a td {background-color:var(--row-a)}
+tr.c td {background-color:var(--row-c)}
 tr.s td, tr.l td,
-tr.n td,tr.h td {background-color:#E1E1EF}
-tr.r td {background-color:#FFF3E7}
-tr.p td {background-color:#FDFBE1}
-tr.scanusbsubhead td {background-color:#EEE}
+tr.n td,tr.h td {background-color:var(--row-s)}
+tr.r td {background-color:var(--row-r)}
+tr.p td {background-color:var(--row-p)}
+tr.scanusbsubhead td {background-color:var(--bg-surface)}
 /* scanusb.html */
 tr.scanusbsubhead {}
 table.scanusb th {
-	background-color: #DDD;
-	color: #000;
+	background-color: var(--bg-hover);
+	color: var(--text-primary);
 	text-align: left;
 	border-spacing:1px;
 }
@@ -445,7 +622,7 @@ table.scanusb th {
 th {
 	height:10px;
 	padding:5px;
-	background-color:#CCC
+	background-color:var(--bg-header)
 }
 th.right {
 	text-align:right
@@ -454,7 +631,7 @@ th.right {
 th.nameinfo {
 	text-transform:uppercase;
 	text-align:left;
-	background-color:#AAA
+	background-color:var(--bg-header-strong)
 }
 th .nameinfo_second {
 	text-transform:none;
@@ -474,7 +651,7 @@ td {
 	height:10px;
 	text-align:left;
 	padding:5px;
-	background-color:#EEE
+	background-color:var(--bg-surface)
 }
 /* width of firstrow in config, readers and users */
 .configfirstrow td:first-child {
@@ -497,7 +674,7 @@ td.subservice, td.invisible {
 td.subheadline {
 	height:10px;
 	padding:5px;
-	background-color:#CCC;
+	background-color:var(--bg-header);
 	text-align:center
 }
 td.subheadline p {
@@ -540,9 +717,9 @@ td.readercol16 {
 div.log, div#livelog, textarea.editor, div.sidlist {
 	font-family:"Courier New", monospace;
 	text-align:left;
-	border:1px dotted #AAA;
-	background-color:#FAFAFA;
-	color:#666
+	border:1px dotted var(--border-default);
+	background-color:var(--bg-surface-alt);
+	color:var(--text-log)
 }
 div.log {
 	margin:4px 0 0;
@@ -553,12 +730,12 @@ div.log {
 /* module-webif.c class for services.html */
 div.sidlist {
 	padding:2px;
-	background-color:#FFF;
+	background-color:var(--bg-popup);
 }
 div.sidlistclose {
 	float:right;
-	background-color:#F00;
-	color:#FFF
+	background-color:var(--bg-badge);
+	color:var(--text-on-accent)
 }
 /* message.html */
 div.message {
@@ -592,8 +769,13 @@ div.groups {
 }
 /* footer.html */
 div.footer {
-	background-color:#EEE;
-	border-top:3px solid #CCC
+	background-color:var(--bg-surface);
+	border-top:3px solid var(--border-footer)
+}
+div.footer .theme_switch {
+	position:absolute;
+	bottom:8px;
+	left:10px
 }
 div.footer .top_link {
 	position:absolute;
@@ -612,6 +794,23 @@ div.bottom_link {
 }
 div.bottom_link a:after {
 	content:" \25BC"
+}
+button.theme_toggle {
+	background:transparent;
+	border:1px solid var(--border-default);
+	border-radius:5px;
+	color:var(--text-primary);
+	cursor:pointer;
+	font-family:inherit;
+	font-size:18px;
+	font-weight:bold;
+	line-height:1.2;
+	min-width:96px;
+	padding:5px 12px
+}
+button.theme_toggle:hover {
+	color:var(--text-link-hover);
+	border-color:var(--text-link-hover)
 }
 div.footer li {
 	margin:5px
@@ -705,8 +904,17 @@ input.longer[type=text] {
 .users input[type=text],
 .cacheex input[type=text] {
 	text-align:center;
-	background-color:#F8F8F8;
+	background-color:var(--bg-input-alt);
 	width:180px
+}
+/* dark theme native form controls */
+:root[data-theme="dark"] input[type=text]:not(.pintervall),
+:root[data-theme="dark"] input[type=password],
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea:not(.editor) {
+	background-color:var(--bg-input);
+	color:var(--text-primary);
+	border:1px solid var(--border-default)
 }
 /* all config input they are with units e.g. sec or min in config.html */
 input.withunit {
@@ -722,7 +930,7 @@ input[type=checkbox] {
 input[type=button], input[type=submit] {
 	-webkit-appearance:none;
 	border-radius:3px;
-	border:1px solid #AAA;
+	border:1px solid var(--border-default);
 	cursor:pointer;
 	text-align:center;
 	padding:0 2px;
@@ -730,13 +938,13 @@ input[type=button], input[type=submit] {
 	display:inline-block;
 	width:70px;
 	height:20px;
-	color:#333;
-	background-color:#F8F8F8
+	color:var(--text-secondary);
+	background-color:var(--bg-btn)
 }
 /* generaly hover settings for all buttons/submits */
 input[type=button]:hover, input[type=submit]:hover {
-	background-color:#F2F2F2;
-	box-shadow:inset 1px 1px #555;
+	background-color:var(--bg-btn-hover);
+	box-shadow:inset 1px 1px var(--shadow-btn-hover);
 	padding:0px 1px 0px 3px
 }
 /* only for statusheadline button in status.html */
@@ -793,7 +1001,7 @@ div.extract pre {
 	margin:5px 0;
 	padding:5px;
 	font-family:courier,monospace;
-	border:1px dotted #AAA;
+	border:1px dotted var(--border-default);
 	white-space:pre
 }
 div.extract pre.script {
@@ -810,7 +1018,7 @@ img.icon {
 	width:22px;
 	height:22px;
 	max-height:22px;
-	background-color:#A00
+	background-color:var(--bg-accent)
 }
 /* statususericon	- in STATUS item
  * protoicon		- in STATUS, READERS item
@@ -833,7 +1041,7 @@ div.logo img {
 	max-height:44px
 }
 div.logo svg.OSCam_logo {
-	fill:#111111
+	fill:var(--logo-fill)
 }
 td#out.centered img,
 td#in.centered img {
@@ -844,43 +1052,43 @@ td#in.centered img {
 span.span_notifier {
 	margin-left:2px;
 	padding:1px 3px;
-	color:#FFF;
-	background-color:#F00
+	color:var(--text-on-accent);
+	background-color:var(--bg-badge)
 }
 /* module-webif.c value for STATUS item ( more info in Changeset 6668 by alno )
  * Class for formating values in statusview column "Idle"
  * In new WebIf column Idle is not used. Info about Idle is in title */
 span.idlesec_normal, span.idlesec_alert {
 	font-size:9px;
-	color:#F00
+	color:var(--text-danger)
 }
 /* readerconfig_cccambit.html, user_edit_anticasc.html and user_edit_cccam.html */
 span.global_conf {
 	font-size:12px;
 	cursor:default;
 	padding:4px;
-	color:blue
+	color:var(--text-accent-blue)
 }
 /* cachex status */
-span.e_expired {background-color:#FFF3E7}
+span.e_expired {background-color:var(--row-e-expired)}
 .span, span {
 	text-align:center
 }
 /* **************** 15. GRAPH */
-svg.graph {background-color:#F0F0F0;font-family:Arial;font-size:9px}
-rect.graph_bg {fill:white}
-rect.graph_button {fill:#A9D0F5}
-text.graph_error {text-anchor:middle;fill:#F00}
-text.graph_top_txt {text-anchor:end}
-text.graph_grid_txt {text-anchor:end;fill:gray}
-path.graph_grid {stroke-opacity:0.5;stroke-width:0.7px;stroke:gray}
+svg.graph {background-color:var(--graph-outer-bg);font-family:Arial;font-size:9px}
+rect.graph_bg {fill:var(--graph-bg)}
+rect.graph_button {fill:var(--graph-btn-bg)}
+text.graph_error {text-anchor:middle;fill:var(--text-danger)}
+text.graph_top_txt {text-anchor:end;fill:var(--graph-text)}
+text.graph_grid_txt {text-anchor:end;fill:var(--graph-grid)}
+path.graph_grid {stroke-opacity:0.5;stroke-width:0.7px;stroke:var(--graph-grid)}
 path.graph_curve {stroke-opacity:0.8;stroke-width:0.7px;fill:none}
 /* **************** 16. SORTING IN TABLE */
 .users th {
 	font-size:11px
 }
 .sortable {
-	background-image: url(data:image/gif;base64,R0lGODlhBQAIAJEAAAAAAP///yMtMP///yH5BAEAAAMALAAAAAAFAAgAAAIL3GQnuJ2f2lLI1AIAOw==);
+	background-image: var(--sort-icon-both);
 	background-repeat:no-repeat;
 	background-position:4px center;
 	cursor:pointer;
@@ -888,7 +1096,7 @@ path.graph_curve {stroke-opacity:0.8;stroke-width:0.7px;fill:none}
 	padding-right:8px
 }
 .sorting-desc {
-	background-image: url(data:image/gif;base64,R0lGODlhBQADAJEAAAAAAP///yMtMP///yH5BAEAAAMALAAAAAAFAAMAAAIFlD03K1sAOw==);
+	background-image: var(--sort-icon-desc);
 	background-repeat:no-repeat;
 	background-position:4px center;
 	cursor:pointer;
@@ -896,25 +1104,25 @@ path.graph_curve {stroke-opacity:0.8;stroke-width:0.7px;fill:none}
 	padding-right:8px
 }
 .sorting-asc {
-	background-image: url(data:image/gif;base64,R0lGODlhBQADAJEAAAAAAP///yMtMP///yH5BAEAAAMALAAAAAAFAAMAAAIF3GQnuF0AOw==);
+	background-image: var(--sort-icon-asc);
 	background-repeat:no-repeat;
 	background-position:4px center;
 	cursor:pointer;
 	padding-left:10px;
 	padding-right:8px
 }
-.sorting-asc, .sorting-desc {background-color:#AAA}
+.sorting-asc, .sorting-desc {background-color:var(--bg-header-strong)}
 .readers .td-sorting,
-.readers tr.r_undefined .td-sorting {background-color: #EAEA95}
-.readers tr.r_connected .td-sorting {background-color: #A6EA95}
-.readers tr.enabledreader .td-sorting {background-color: #D9D9D9}
-.readers tr.disabledreader .td-sorting {background-color: #D9D9D9}
+.readers tr.r_undefined .td-sorting {background-color: var(--sort-connected)}
+.readers tr.r_connected .td-sorting {background-color: var(--sort-r-connected)}
+.readers tr.enabledreader .td-sorting {background-color: var(--sort-neutral)}
+.readers tr.disabledreader .td-sorting {background-color: var(--sort-neutral)}
 .users tr.offline .td-sorting,
 .users tr.disabled .td-sorting,
-.statsbalance .td-sorting {background-color: #D9D9D9}
-.users tr.connected .td-sorting {background-color: #EAEA95}
-.users tr.online .td-sorting {background-color: #BFA}
-.users tr.expired .td-sorting {background-color: #EAA69F}
+.statsbalance .td-sorting {background-color: var(--sort-neutral)}
+.users tr.connected .td-sorting {background-color: var(--sort-connected)}
+.users tr.online .td-sorting {background-color: var(--sort-online)}
+.users tr.expired .td-sorting {background-color: var(--sort-expired)}
 /* **************** 17. POLLING */
 /*  for UL in logpoll.html */
 #livelog {
@@ -945,10 +1153,10 @@ input.regexinput {
 	margin-top:10px
 }
 .colorPicker_def_color {
-	color:#DDD
+	color:var(--cp-def-bg)
 }
 .colorPicker_def_fcolor {
-	color:#00F
+	color:var(--cp-def-fg)
 }
 div.colorPicker-picker {
 	height:16px;
@@ -956,7 +1164,7 @@ div.colorPicker-picker {
 	display:inline;
 	margin:3px;
 	padding:4px 8px;
-	border:1px solid #CCC;
+	border:1px solid var(--border-cp-picker);
 	cursor:pointer;
 	line-height:16px;
 	font-size:0.75em;
@@ -966,18 +1174,18 @@ div.colorPicker-picker {
 div.colorPicker-palette {
 	width:110px;
 	position:absolute;
-	border:1px solid #598FEF;
-	background-color:#EFEFEF;
+	border:1px solid var(--cp-palette-border);
+	background-color:var(--cp-palette-bg);
 	padding:2px;
 	z-index:9999
 }
 div.colorPicker_hexWrap {width:100%;float:left}
-div.colorPicker_hexWrap label {font-size:95%;color:#2F2F2F;margin:5px 2px;width:25%}
-div.colorPicker_hexWrap input {margin:5px 2px;padding:0;font-size:95%;border:1px solid #000;width:65%}
+div.colorPicker_hexWrap label {font-size:95%;color:var(--text-cp-label);margin:5px 2px;width:25%}
+div.colorPicker_hexWrap input {margin:5px 2px;padding:0;font-size:95%;border:1px solid var(--border-strong);width:65%}
 div.colorPicker-swatch {
 	height:12px;
 	width:12px;
-	border:1px solid #000;
+	border:1px solid var(--border-strong);
 	margin:2px;
 	float:left;
 	cursor:pointer;
@@ -987,7 +1195,7 @@ div.colorPicker-swatch {
 #inc,#polling,#dec,.regexbutton {
 	margin:-3px 2px;
 	border:none;
-	color:#FFF;
+	color:var(--text-on-accent);
 	cursor:pointer;
 	border-radius:4px;
 	font-size:14px;
@@ -997,34 +1205,34 @@ div.colorPicker-swatch {
 	line-height:0px
 }
 #inc,#dec,.regexbutton {
-	background-color:#A00
+	background-color:var(--bg-accent)
 }
 #inc:hover,#dec:hover,.regexbutton:hover {
-	background-color:#F00
+	background-color:var(--bg-accent-hover)
 }
 #inc[disabled],
 #dec[disabled] {
-	color: #6D6C6D;
+	color: var(--text-btn-disabled);
 	cursor: inherit;
-	background-color: #DDD;
+	background-color: var(--bg-btn-disabled);
 }
 .pollingenabled {
 	background-image:url(image?i=ICSTOP);
 	background-repeat:no-repeat;
 	background-position:center;
-	background-color:#A00
+	background-color:var(--bg-accent)
 }
 .pollingdisabled {
 	background-image:url(image?i=ICSTART);
 	background-repeat:no-repeat;
 	background-position:center;
-	background-color:#A00
+	background-color:var(--bg-accent)
 }
 .pollingenabled:hover {
-	background-color:#F00
+	background-color:var(--bg-accent-hover)
 }
 .pollingdisabled:hover {
-	background-color:#F00
+	background-color:var(--bg-accent-hover)
 }
 #poll button {
 	margin-bottom:1px;
@@ -1039,7 +1247,7 @@ input.pintervall {
 	font-weight:500;
 	width:18px;
 	height:18px;
-	color:#000;
+	color:var(--text-primary);
 	background-color:transparent;
 	border:none;
 	border-radius:4px;
@@ -1049,15 +1257,15 @@ input.pintervall {
 }
 /* polling heartbeat */
 #picolor {
-	background-color:#A00
+	background-color:var(--bg-accent)
 }
 /* **************** 18. ECM BAR HISTORY */
 #chart {
 	position:absolute;
 	width: 150px;
 	height: 90px;
-	border: 1px dotted #F00;
-	background-color: #EAEAEA;
+	border: 1px dotted var(--text-danger);
+	background-color: var(--bg-chart);
 	padding:3px;
 	z-index:1000
 }
@@ -1080,7 +1288,7 @@ div.bar {
 	margin:2px;
 	display:inline-block;
 	position:relative;
-	background-color:green;
+	background-color:var(--bar-color);
 	vertical-align:baseline
 }
 /* **************** 19. FILE MENU */
@@ -1094,7 +1302,7 @@ div.bar {
 	width:0;
 	height:0;
 	vertical-align:top;
-	border-top:4px solid #606060;
+	border-top:4px solid var(--caret-color);
 	border-right:4px solid transparent;
 	border-left:4px solid transparent;
 	content:"";
@@ -1107,7 +1315,7 @@ div.bar {
 	width:100%
 }
 #nav li ul.dropdown_nav li a {
-	color:#000;
+	color:var(--text-primary);
 	padding:0 5px;
 	display:block
 }
@@ -1119,14 +1327,14 @@ div.bar {
 	top:16px;
 	right:0;
 	width:auto;
-	background-color:#FFF;
-	border:1px solid #DDD
+	background-color:var(--bg-popup);
+	border:1px solid var(--border-subtle)
 }
 #nav li:hover ul.dropdown_nav {
 	display:block
 }
 a[title*="expdate"] {
-	color: red;
+	color: var(--text-danger);
 }
 /* **************** 20. OTHER SETTINGS */
 /* iPhone */
@@ -1163,10 +1371,10 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 	position:absolute;
 	z-index:200;
 	width:400px;
-	background-color:#FFF;
-	border:2px solid #AAA;
+	background-color:var(--bg-popup);
+	border:2px solid var(--border-default);
 	border-radius:5px;
-	box-shadow:0 4px 12px rgba(0,0,0,0.3);
+	box-shadow:0 4px 12px var(--shadow-popup);
 	font-size:12px;
 	resize:both;
 	overflow:auto;
@@ -1174,8 +1382,8 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 	min-height:150px
 }
 .wiki-popup-header {
-	background-color:#CCC;
-	color:#000;
+	background-color:var(--bg-header);
+	color:var(--text-primary);
 	padding:8px 12px;
 	font-weight:bold;
 	font-size:13px;
@@ -1186,12 +1394,12 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 }
 .wiki-popup-title {
 	font-family:Arial;
-	color:#000;
+	color:var(--text-primary);
 	text-decoration:none;
 	cursor:pointer
 }
 .wiki-popup-title:hover {
-	color:#FF9E5F;
+	color:var(--text-link-hover);
 	text-decoration:underline
 }
 .wiki-popup-close {
@@ -1202,7 +1410,7 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 	padding:0 4px
 }
 .wiki-popup-close:hover {
-	color:#FF9E5F
+	color:var(--text-link-hover)
 }
 .wiki-popup-reset {
 	cursor:pointer;
@@ -1212,18 +1420,18 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 	margin-left:auto
 }
 .wiki-popup-reset:hover {
-	color:#FF9E5F
+	color:var(--text-link-hover)
 }
 .wiki-popup-content {
 	padding:12px;
 	overflow-y:auto;
 	line-height:1.5;
-	color:#333
+	color:var(--text-secondary)
 }
 .wiki-popup-content h3,
 .wiki-popup-content h4 {
 	margin:10px 0 5px 0;
-	color:#000
+	color:var(--text-primary)
 }
 .wiki-popup-content h3 {
 	font-size:14px
@@ -1232,8 +1440,8 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 	font-size:12px
 }
 .wiki-popup-content pre.wiki-code {
-	background-color:#f4f4f4;
-	border:1px solid #ddd;
+	background-color:var(--bg-code);
+	border:1px solid var(--border-subtle);
 	border-radius:3px;
 	padding:8px;
 	margin:8px 0;
@@ -1244,14 +1452,14 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 	line-height:1.4
 }
 .wiki-popup-content code {
-	background-color:#f4f4f4;
+	background-color:var(--bg-code);
 	padding:1px 4px;
 	border-radius:2px;
 	font-family:'Courier New',monospace;
 	font-size:11px
 }
 .wiki-popup-content strong {
-	color:#000
+	color:var(--text-primary)
 }
 .wiki-text {
 	word-wrap:break-word
@@ -1259,23 +1467,23 @@ only screen and (min-device-width : 320px) and (max-device-width : 568px) and (o
 .wiki-loading {
 	text-align:center;
 	padding:20px;
-	color:#666;
+	color:var(--text-muted);
 	font-style:italic
 }
 .wiki-nohelp,
 .wiki-error {
 	text-align:center;
 	padding:20px;
-	color:#666
+	color:var(--text-muted)
 }
 .wiki-nohelp a,
 .wiki-error a {
-	color:#000;
+	color:var(--text-primary);
 	text-decoration:underline
 }
 .wiki-nohelp a:hover,
 .wiki-error a:hover {
-	color:#FF9E5F
+	color:var(--text-link-hover)
 }
 /* Wiki status icons - keep inline on hover */
 .wiki-status-icon {
@@ -1295,8 +1503,8 @@ a:hover .wiki-status-icon {
 }
 /* Wiki active link highlight */
 a.wiki-active {
-	background-color:#ffffcc !important;
-	outline:2px solid #ffcc00;
+	background-color:var(--wiki-active-bg) !important;
+	outline:2px solid var(--wiki-active-outline);
 	position:relative;
 	z-index:2
 }

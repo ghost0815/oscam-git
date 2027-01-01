@@ -9922,19 +9922,19 @@ static char *send_oscam_ghttp(struct templatevars * vars, struct uriparams * par
 			bool missing = false;
 			if(cs_strlen(getParam(params, "gacuser")) == 0)
 			{
-				tpl_addVar(vars, TPLADD, "USERREQ", "<FONT COLOR='red'>(Required)</FONT>");
+				tpl_addVar(vars, TPLADD, "USERREQ", "<span style=\"color:var(--text-danger,red)\">(Required)</span>");
 				missing = true;
 			}
 			else { tpl_addVar(vars, TPLADD, "GACUSER", xml_encode(vars, getParam(params, "gacuser"))); }
 			if(cs_strlen(getParam(params, "gacpasswd")) == 0)
 			{
-				tpl_addVar(vars, TPLADD, "PWDREQ", "<FONT COLOR='red'>(Required)</FONT>");
+				tpl_addVar(vars, TPLADD, "PWDREQ", "<span style=\"color:var(--text-danger,red)\">(Required)</span>");
 				missing = true;
 			}
 			else { tpl_addVar(vars, TPLADD, "GACPASSWD", xml_encode(vars, getParam(params, "gacpasswd"))); }
 			if(cs_strlen(getParam(params, "gacname")) == 0)
 			{
-				tpl_addVar(vars, TPLADD, "NAMEREQ", "<FONT COLOR='red'>(Required)</FONT>");
+				tpl_addVar(vars, TPLADD, "NAMEREQ", "<span style=\"color:var(--text-danger,red)\">(Required)</span>");
 				missing = true;
 			}
 			else { tpl_addVar(vars, TPLADD, "GACNAME", xml_encode(vars, getParam(params, "gacname"))); }
@@ -10893,6 +10893,24 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
 			}
 
 			tpl_addVar(vars, TPLADD, "HTTP_CHARSET", "UTF-8");
+			{
+				const char *default_theme = "auto";
+				if(cfg.http_prepend_embedded_css)
+				{
+					char css_path[255];
+					const char *css_file = cfg.http_css ? cfg.http_css : "";
+					if(cfg.http_tpl && cfg.http_tpl[0] && subdir[0])
+					{
+						css_file = tpl_getFilePathInSubdir(cfg.http_tpl, subdir, "site", ".css", css_path, sizeof(css_path));
+					}
+					struct stat css_st;
+					if(cs_strlen(css_file) > 0 && stat(css_file, &css_st) == 0 && S_ISREG(css_st.st_mode))
+					{
+						default_theme = "light";
+					}
+				}
+				tpl_addVar(vars, TPLADD, "DEFAULT_THEME", default_theme);
+			}
 			if(cfg.http_picon_size > 0)
 			{
 				tpl_printf(vars, TPLADD, "HTTPPICONSIZEINS", "img.statususericon, img.protoicon, img.usericon, img.readericon {height:%dpx !important;max-height:%dpx !important;}", cfg.http_picon_size, cfg.http_picon_size);

@@ -1,4 +1,4 @@
-<?xml-stylesheet type="text/css" href="site.css" ?>
+<?xml-stylesheet type="text/css" href="site.css?v=##CS_VERSION##" ?>
 <svg
 	xmlns='http://www.w3.org/2000/svg'
 	width='100%'
@@ -25,6 +25,19 @@
  </g>
 <script type='text/ecmascript'>
 <![CDATA[
+var graphDefaultTheme = '##DEFAULT_THEME##';
+function getGraphDefaultTheme() {
+	return (graphDefaultTheme === 'light' || graphDefaultTheme === 'dark') ? graphDefaultTheme : 'auto';
+}
+(function() {
+	var m = null;
+	try { m = localStorage.getItem('oscam_theme'); } catch (e) {}
+	if (m !== 'light' && m !== 'dark' && m !== 'auto') { m = getGraphDefaultTheme(); }
+	var d = (m === 'dark') || (m === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+	if (document && document.documentElement) {
+		document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
+	}
+})();
 if (typeof getURL == 'undefined') {
 	getURL = function(url, callback) {
  		try {
@@ -61,7 +74,9 @@ var SVGDoc = null;
 var svgNS = 'http://www.w3.org/2000/svg';
 var max = 0;
 var plots = new Array();
-var Color = new Array('blue','green','orange','brown','fuchsia','red','cyan','yellow','purple','turquoise','coral','khaki','greenyellow','thistle','tan','silver','darkgreen','darkviolet','gold','indianred','black');
+var ColorLight = new Array('blue','green','orange','brown','fuchsia','red','cyan','yellow','purple','turquoise','coral','khaki','greenyellow','thistle','tan','silver','darkgreen','darkviolet','gold','indianred','black');
+var ColorDark = new Array('#58a6ff','#3fb950','#ffa657','#f778ba','#ff6b6b','#56d4dd','#e3b341','#bc8cff','#a5d6ff','#7ee787','#ff9492','#d2a8ff','#ffd33d','#79c0ff','#f0883e','#db61a2','#39c5cf','#b392f0','#f8e3a1','#ffab70','#e4e7ec');
+var Color = ColorLight;
 var max_num_points = 799;
 var step = 799 / max_num_points ;
 var fetch_url='';
@@ -69,11 +84,53 @@ var interval = 3500;
 var activesecs = 15;
 var activeTask = null;
 var hideLabels = false;
+function applyGraphTheme() {
+	var m = null;
+	try { m = localStorage.getItem('oscam_theme'); } catch (e) {}
+	if (m !== 'light' && m !== 'dark' && m !== 'auto') { m = getGraphDefaultTheme(); }
+	var isDark = (m === 'dark') || (m === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+	var root = (SVGDoc && SVGDoc.documentElement) ? SVGDoc.documentElement : (document && document.documentElement ? document.documentElement : null);
+	if (root) {
+		root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+	}
+	var useDarkPalette = false;
+	if (root && window.getComputedStyle) {
+		var bgRect = SVGDoc ? SVGDoc.getElementById('g') : null;
+		var bgFill = bgRect ? window.getComputedStyle(bgRect).fill : '';
+		var rgb = bgFill ? bgFill.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i) : null;
+		if (rgb && (rgb[4] === undefined || parseFloat(rgb[4]) > 0.5)) {
+			useDarkPalette = ((parseInt(rgb[1], 10) * 299 + parseInt(rgb[2], 10) * 587 + parseInt(rgb[3], 10) * 114) / 1000) < 128;
+		} else if (isDark) {
+			var gbg = window.getComputedStyle(root).getPropertyValue('--graph-bg');
+			useDarkPalette = !!(gbg && gbg.replace(/\s+/g, '') !== '');
+		}
+	}
+	Color = useDarkPalette ? ColorDark : ColorLight;
+	for (var idx = 0; idx < plots.length; idx++) {
+		var c = Color[idx % Color.length];
+		var txt = SVGDoc ? SVGDoc.getElementById('graph_txt_' + idx) : null;
+		var pth = SVGDoc ? SVGDoc.getElementById('graph_path_' + idx) : null;
+		if (txt) txt.setAttributeNS(null, 'fill', c);
+		if (pth) pth.setAttributeNS(null, 'stroke', c);
+	}
+}
 function init(evt) {
 	fetch_url=location.search.split('?');
 	fetch_url='oscamapi.html?part=ecmhistory&' + fetch_url[fetch_url.length-1];
 	if ( location.search.indexOf('hidelabels=1') > 0 ) hideLabels = true;
 	SVGDoc = evt.target.ownerDocument;
+	applyGraphTheme();
+	if (window.matchMedia) {
+		var mql = window.matchMedia('(prefers-color-scheme: dark)');
+		if (typeof mql.addEventListener === 'function') {
+			mql.addEventListener('change', applyGraphTheme);
+		} else if (typeof mql.addListener === 'function') {
+			mql.addListener(applyGraphTheme);
+		}
+	}
+	window.addEventListener('storage', function(e) {
+		if (!e || e.key === 'oscam_theme' || e.key === null) applyGraphTheme();
+	});
 	SVGDoc.getElementById('graph_grid_button').addEventListener('mousedown', switch_interval, false);
 	SVGDoc.getElementById('graph_grid_button_text').addEventListener('mousedown', switch_interval, false);
 	fetch_data();

@@ -1,6 +1,96 @@
 var oReloadTimer = null;
 var oCounterTimer = null;
 
+/* WebIf Theme Controller (Auto / Light / Dark) */
+(function () {
+	var STORAGE_KEY = 'oscam_theme';
+	var mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+	function getDefaultMode() {
+		if (typeof oscam_default_theme !== 'undefined' && (oscam_default_theme === 'light' || oscam_default_theme === 'dark')) {
+			return oscam_default_theme;
+		}
+		return 'auto';
+	}
+
+	function getStoredMode() {
+		var m = null;
+		try { m = localStorage.getItem(STORAGE_KEY); } catch (e) {}
+		return (m === 'light' || m === 'dark' || m === 'auto') ? m : getDefaultMode();
+	}
+
+	function setStoredMode(mode) {
+		try { localStorage.setItem(STORAGE_KEY, mode); } catch (e) {}
+	}
+
+	function isSystemDark() {
+		return !!(mql && mql.matches);
+	}
+
+	var currentMode = getStoredMode();
+
+	function updateToggleButton(mode, isDark) {
+		var btn = document.getElementById('theme_toggle');
+		if (!btn) return;
+		if (mode === 'auto') {
+			btn.textContent = '\u25D0 Auto';
+			btn.title = 'Theme: Auto (' + (isDark ? 'Dark' : 'Light') + ') - click to switch';
+		} else if (mode === 'dark') {
+			btn.textContent = '\u263D Dark';
+			btn.title = 'Theme: Dark - click to switch';
+		} else {
+			btn.textContent = '\u263C Light';
+			btn.title = 'Theme: Light - click to switch';
+		}
+	}
+
+	function applyTheme(mode) {
+		var isDark = (mode === 'dark') || (mode === 'auto' && isSystemDark());
+		document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+		document.documentElement.setAttribute('data-theme-mode', mode);
+		updateToggleButton(mode, isDark);
+	}
+
+	function cycleTheme() {
+		var sysDark = isSystemDark();
+		var def = getDefaultMode();
+		var cycle = (def === 'light' && !sysDark) ? ['light', 'dark', 'auto'] : (sysDark ? ['auto', 'light', 'dark'] : ['auto', 'dark', 'light']);
+		var idx = cycle.indexOf(currentMode);
+		currentMode = cycle[(idx >= 0 ? idx + 1 : 0) % cycle.length];
+		setStoredMode(currentMode);
+		applyTheme(currentMode);
+	}
+
+	if (mql) {
+		var onMediaChange = function () {
+			if (currentMode === 'auto') {
+				applyTheme('auto');
+			}
+		};
+		if (typeof mql.addEventListener === 'function') {
+			mql.addEventListener('change', onMediaChange);
+		} else if (typeof mql.addListener === 'function') {
+			mql.addListener(onMediaChange);
+		}
+	}
+
+	window.addEventListener('storage', function (e) {
+		if (!e || e.key === STORAGE_KEY || e.key === null) {
+			currentMode = getStoredMode();
+			applyTheme(currentMode);
+		}
+	});
+
+	$(function () {
+		applyTheme(currentMode);
+		var bgVar = window.getComputedStyle ? window.getComputedStyle(document.documentElement).getPropertyValue('--bg-page') : '';
+		if (bgVar && bgVar.replace(/\s+/g, '') !== '') {
+			$('.theme_switch').show();
+		}
+		$('#theme_toggle').on('click', cycleTheme);
+	});
+})();
+
 /* Remove one-time reset actions from the address, so reloading the page does not repeat them */
 (function () {
 	if (!window.history || !history.replaceState || !window.location.search) return;
@@ -2204,9 +2294,22 @@ function decodeVideoguardEMM(text, target, addHideButton) {
   	"irdNanoType":"IRD Nano Type", "filterNanoType":"Filter Nano Type", "cardGroupSerial":"Serial Number (Card Group)",
   	"mpegSectionLength":"EMM Length", "irdEmmChecksum":"IRD EMM Checksum", "pairingdeviceCount":"Pairing Device Count"};
 
+	var emmColorVar = {
+		'#000': 'var(--emm-data,#000)',
+		'#00F': 'var(--emm-len,#00F)',
+		'#008000': 'var(--emm-type,#008000)',
+		'#00A0A0': 'var(--emm-date,#00A0A0)',
+		'#b22222': 'var(--emm-enc,#b22222)',
+		'#E000E0': 'var(--emm-dev,#E000E0)',
+		'#cc7000': 'var(--emm-serial,#cc7000)',
+		'#199a8d': 'var(--emm-filter,#199a8d)',
+		'#800080': 'var(--emm-csum,#800080)'
+	};
+
 	function addText(count, color, text, parm) {
 
-		html += '<font style="color: ' + color + '"><b>';
+		var cssColor = emmColorVar[color] || color;
+		html += '<span style="color:' + cssColor + '"><b>';
 
 		var ret = '';
 		for (var i = 0; i < count; i++) {
@@ -2233,9 +2336,9 @@ function decodeVideoguardEMM(text, target, addHideButton) {
 				text += ' - <b>' + len + '</b>';
 
 				if (bytes.length >= len) {
-					text += ' - <font style="color:#009900"><b>OK (' + bytes.length + ')</b></font>';
+					text += ' - <span style="color:var(--emm-ok,#009900)"><b>OK (' + bytes.length + ')</b></span>';
 				} else {
-					text += ' - <font style="color:#F00000"><b>FAIL (' + bytes.length + ')</b></font>';
+					text += ' - <span style="color:var(--emm-fail,#F00000)"><b>FAIL (' + bytes.length + ')</b></span>';
 				}
 				ret = len;
 				break;
@@ -2251,9 +2354,9 @@ function decodeVideoguardEMM(text, target, addHideButton) {
 				text += ' - <b>' + len + '</b>';
 
 				if (bytes.length >= len) {
-					text += ' - <font style="color:#009900"><b>OK (' + bytes.length + ')</b></font>';
+					text += ' - <span style="color:var(--emm-ok,#009900)"><b>OK (' + bytes.length + ')</b></span>';
 				} else {
-					text += ' - <font style="color:#F00000"><b>FAIL (' + bytes.length + ')</b></font>';
+					text += ' - <span style="color:var(--emm-fail,#F00000)"><b>FAIL (' + bytes.length + ')</b></span>';
 				}
 				ret = len;
 				break;
@@ -2387,9 +2490,9 @@ function decodeVideoguardEMM(text, target, addHideButton) {
 				break;
 			case AddTextType.fixedValue:
 				if (ret == parm) {
-					text += ' - <font style="color:#009900"><b>OK</b></font>';
+					text += ' - <span style="color:var(--emm-ok,#009900)"><b>OK</b></span>';
 				} else {
-					text += ' - <font style="color:#F00000"><b>FAIL (' + parm + ')</b></font>';
+					text += ' - <span style="color:var(--emm-fail,#F00000)"><b>FAIL (' + parm + ')</b></span>';
 				}
 				break;
 			case AddTextType.pairingDevice:
@@ -2434,14 +2537,14 @@ function decodeVideoguardEMM(text, target, addHideButton) {
 				}
 
 				if (checksumData == checksum) {
-					text += ' - <font style="color:#009900"><b>OK</b></font>';
+					text += ' - <span style="color:var(--emm-ok,#009900)"><b>OK</b></span>';
 				} else {
-					text += ' - <font style="color:#F00000"><b>FAIL (' + checksum.toString(16).toUpperCase() + ')</b></font>';
+					text += ' - <span style="color:var(--emm-fail,#F00000)"><b>FAIL (' + checksum.toString(16).toUpperCase() + ')</b></span>';
 				}
 				break;
 		}
 
-		html += '</b></font> - ' + text + '<br/>';
+		html += '</b></span> - ' + text + '<br/>';
 		return ret;
 	}
 
@@ -2848,7 +2951,7 @@ function decodeVideoguardEMM(text, target, addHideButton) {
 					e.fn.colorPicker.previewColor(i)
 				},
 				mouseout: function (r) {
-					e(this).css("border-color", "#000");
+					e(this).css("border-color", "");
 					n.val(t.css("background-color"));
 					n.val(o);
 					e.fn.colorPicker.previewColor(o)
