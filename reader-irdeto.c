@@ -751,36 +751,46 @@ static int32_t irdeto_card_init_provider(struct s_reader *reader)
 	for(buf[0] = i = p = 0; i < reader->nprov && i < CS_MAXPROV; i++)
 	{
 		int32_t anspadd = 0;
+		bool prov_ok = false;
 		if(csystem_data->t0 == 1)
 		{
 			anspadd = 8;
-			sc_T0Prov[3] = i;
+			sc_T0Prov[3] = (uint8_t)i;
+			sc_T0Prov[5] = (uint8_t)(0x3C ^ i);
 			if(irdeto_t0_get_resp(reader, sc_T0Prov, sizeof(sc_T0Prov), T0GET, 0x00, (uint8_t)i,
-								  cta_res, &cta_lr, (uint16_t)(anspadd + 4 + 2)) != OK)
+								  cta_res, &cta_lr, 6) != OK)
 			{
 				return ERROR;
 			}
 			uint16_t prov_status = 0;
-			if(!irdeto_t0_validate_frame(cta_res, cta_lr, (uint8_t)(cta_lr - 2), &prov_status) ||
-			   prov_status != 0x0000)
+			if(!irdeto_t0_validate_frame(cta_res, cta_lr, (uint8_t)(cta_lr - 2), &prov_status))
 			{
-				rdr_log(reader, "provider %d T0 query failed (lr=%u, status=%04X)", i, cta_lr, prov_status);
+				rdr_log(reader, "provider %d T0 query failed (lr=%u)", i, cta_lr);
 				return ERROR;
 			}
-			sc_T0Prov[5]++;
+			if(prov_status == 0x0000 && cta_lr >= (uint16_t)(anspadd + 4 + 2))
+			{
+				prov_ok = true;
+			}
+			else
+			{
+				rdr_log_dbg(reader, D_READER, "provider %d T0 slot rejected/inactive (lr=%u, status=%04X)", i, cta_lr, prov_status);
+			}
 		}
 		else
 		{
 			sc_T14GetProvider[3] = i;
 			cta_lr = 0;
-			if(irdeto_do_cmd(reader, sc_T14GetProvider, 0, cta_res, &cta_lr) != 0)
+			if(reader_cmd2icc(reader, sc_T14GetProvider, sc_T14GetProvider[4] + 5, cta_res, &cta_lr) ||
+			   cta_lr < 2 || cta_lr > CTA_RES_LEN)
 			{
 				rdr_log(reader, "provider %d T14 query failed (lr=%u)", i, cta_lr);
 				return ERROR;
 			}
+			prov_ok = ((cta_lr == 26) && (b2i(2, cta_res + cta_lr - 2) == 0x0000) && ((!(i & 1)) || (cta_res[0] != 0xf)));
 		}
 
-		if(((cta_lr == 26) && ((!(i & 1)) || (cta_res[0] != 0xf))) || (csystem_data->t0 == 1))
+		if(prov_ok)
 		{
 			reader->prid[i][4] = p++;
 
@@ -841,7 +851,7 @@ static enum irdeto_t0_rc irdeto_t0_cmd_get_resp(struct s_reader *reader, const u
 	int32_t rc = reader_cmd2icc(reader, cmd, cmd[4] + 5, cta_res, p_cta_lr);
 	if(rc || *p_cta_lr < 2 || *p_cta_lr > CTA_RES_LEN)
 	{
-		rdr_log(reader, "l2b T0 cmd %02X %02X failed (rc=%d, lr=%u)",
+		rdr_log(reader, "T0 cmd %02X %02X failed (rc=%d, lr=%u)",
 				cmd[0], cmd[1], rc, *p_cta_lr);
 		return IRDETO_T0_IO_ERROR;
 	}
@@ -851,12 +861,12 @@ static enum irdeto_t0_rc irdeto_t0_cmd_get_resp(struct s_reader *reader, const u
 	{
 		if(required)
 		{
-			rdr_log(reader, "l2b T0 cmd %02X %02X returned error SW %04X",
+			rdr_log(reader, "T0 cmd %02X %02X returned error SW %04X",
 					cmd[0], cmd[1], sw);
 		}
 		else
 		{
-			rdr_log_dbg(reader, D_READER, "l2b optional T0 cmd %02X %02X returned SW %04X",
+			rdr_log_dbg(reader, D_READER, "optional T0 cmd %02X %02X returned SW %04X",
 						cmd[0], cmd[1], sw);
 		}
 		return IRDETO_T0_REJECTED;
@@ -864,7 +874,7 @@ static enum irdeto_t0_rc irdeto_t0_cmd_get_resp(struct s_reader *reader, const u
 	int32_t anslength = cta_res[*p_cta_lr - 1];
 	if(anslength == 0 || anslength + 2 > CTA_RES_LEN)
 	{
-		rdr_log(reader, "l2b T0 cmd %02X %02X invalid response length %d (SW=%04X)",
+		rdr_log(reader, "T0 cmd %02X %02X invalid response length %d (SW=%04X)",
 				cmd[0], cmd[1], anslength, sw);
 		return IRDETO_T0_IO_ERROR;
 	}
@@ -875,7 +885,7 @@ static enum irdeto_t0_rc irdeto_t0_cmd_get_resp(struct s_reader *reader, const u
 	rc = reader_cmd2icc(reader, get_resp, sizeof(get_resp), cta_res, p_cta_lr);
 	if(rc || !irdeto_t0_validate_frame(cta_res, *p_cta_lr, (uint8_t)anslength, &status))
 	{
-		rdr_log(reader, "l2b T0 cmd %02X %02X GET RESPONSE failed (rc=%d, lr=%u, expected=%d)",
+		rdr_log(reader, "T0 cmd %02X %02X GET RESPONSE failed (rc=%d, lr=%u, expected=%d)",
 				cmd[0], cmd[1], rc, *p_cta_lr, anslength + 2);
 		return IRDETO_T0_IO_ERROR;
 	}
@@ -884,12 +894,12 @@ static enum irdeto_t0_rc irdeto_t0_cmd_get_resp(struct s_reader *reader, const u
 	{
 		if(required)
 		{
-			rdr_log(reader, "l2b T0 cmd %02X %02X rejected (SW=%04X, status=%04X)",
+			rdr_log(reader, "T0 cmd %02X %02X rejected (SW=%04X, status=%04X)",
 					cmd[0], cmd[1], sw, status);
 		}
 		else
 		{
-			rdr_log_dbg(reader, D_READER, "l2b optional T0 cmd %02X %02X rejected (SW=%04X, status=%04X)",
+			rdr_log_dbg(reader, D_READER, "optional T0 cmd %02X %02X rejected (SW=%04X, status=%04X)",
 						cmd[0], cmd[1], sw, status);
 		}
 		return IRDETO_T0_REJECTED;
@@ -899,18 +909,18 @@ static enum irdeto_t0_rc irdeto_t0_cmd_get_resp(struct s_reader *reader, const u
 	{
 		if(required)
 		{
-			rdr_log(reader, "l2b T0 cmd %02X %02X response too short (lr=%u, min=%d)",
+			rdr_log(reader, "T0 cmd %02X %02X response too short (lr=%u, min=%d)",
 					cmd[0], cmd[1], *p_cta_lr, min_len);
 			return IRDETO_T0_IO_ERROR;
 		}
-		rdr_log_dbg(reader, D_READER, "l2b optional T0 cmd %02X %02X short response (lr=%u, min=%d)",
+		rdr_log_dbg(reader, D_READER, "optional T0 cmd %02X %02X short response (lr=%u, min=%d)",
 					cmd[0], cmd[1], *p_cta_lr, min_len);
 		return IRDETO_T0_REJECTED;
 	}
 
 	if(good && good != sw)
 	{
-		rdr_log_dbg(reader, D_READER, "l2b T0 cmd %02X %02X returned SW %04X (expected %04X, status=%04X)",
+		rdr_log_dbg(reader, D_READER, "T0 cmd %02X %02X returned SW %04X (expected %04X, status=%04X)",
 					cmd[0], cmd[1], sw, good, status);
 	}
 
@@ -1241,6 +1251,7 @@ static int32_t irdeto_card_init_l2b(struct s_reader *reader, ATR *newatr)
 			if(chal_status != 0x0000)
 			{
 				rdr_log(reader, "IPRCi challenge rejected: SW=%04X status=%04X", sw, chal_status);
+				init_rc = IRDETO_LAYER2A_REQUIRED;
 				goto l2b_cleanup;
 			}
 			if(cta_lr < (uint16_t)(anspadd + 0x40 + 2))
@@ -1253,7 +1264,10 @@ static int32_t irdeto_card_init_l2b(struct s_reader *reader, ATR *newatr)
 		else
 		{
 			rdr_log(reader, "l2b challenge command failed: rc=%d lr=%u SW=%04X", cmd_rc, cta_lr, sw);
-			init_rc = IRDETO_LAYER2A_REQUIRED;
+			if(init_valid)
+			{
+				init_rc = IRDETO_LAYER2A_REQUIRED;
+			}
 			goto l2b_cleanup;
 		}
 	}
@@ -1285,12 +1299,12 @@ static int32_t irdeto_card_init_l2b(struct s_reader *reader, ATR *newatr)
 			if(init_valid)
 			{
 				rdr_log(reader, "IPRCi challenge failed (T14): cta_lr=%u SW=%04X", cta_lr, sw);
+				init_rc = IRDETO_LAYER2A_REQUIRED;
 			}
 			else
 			{
 				rdr_log(reader, "IPRCi challenge failed (T14): cmd_rc=%d cta_lr=%u", cmd_rc, cta_lr);
 			}
-			init_rc = IRDETO_LAYER2A_REQUIRED;
 			goto l2b_cleanup;
 		}
 	}
@@ -1413,7 +1427,10 @@ static int32_t irdeto_card_init_l2a(struct s_reader *reader)
 		if(!init_valid || sw != 0x9049)
 		{
 			rdr_log(reader, "layer2a challenge command failed (rc=%d, lr=%u, SW=%04X)", cmd_rc, cta_lr, sw);
-			init_rc = IRDETO_CLASSIC_FALLBACK;
+			if(init_valid)
+			{
+				init_rc = IRDETO_CLASSIC_FALLBACK;
+			}
 			goto layer2a_cleanup;
 		}
 
@@ -1431,9 +1448,15 @@ static int32_t irdeto_card_init_l2a(struct s_reader *reader)
 			rdr_log(reader, "layer2a GET RESPONSE failed (lr=%u)", cta_lr);
 			goto layer2a_cleanup;
 		}
-		if(status != 0x0000 || cta_lr < sizeof(response) + 8 + 2)
+		if(status != 0x0000)
 		{
-			rdr_log(reader, "layer2a GET RESPONSE failed (lr=%u, status=%04X)", cta_lr, status);
+			rdr_log(reader, "layer2a challenge rejected (lr=%u, status=%04X)", cta_lr, status);
+			init_rc = IRDETO_CLASSIC_FALLBACK;
+			goto layer2a_cleanup;
+		}
+		if(cta_lr < sizeof(response) + 8 + 2)
+		{
+			rdr_log(reader, "layer2a GET RESPONSE too short (lr=%u)", cta_lr);
 			goto layer2a_cleanup;
 		}
 
@@ -1456,7 +1479,10 @@ static int32_t irdeto_card_init_l2a(struct s_reader *reader)
 		if(!init_valid || sw != 0x0000)
 		{
 			rdr_log(reader, "T14 DRM challenge command failed (rc=%d, lr=%u, SW=%04X)", cmd_rc, cta_lr, sw);
-			init_rc = IRDETO_CLASSIC_FALLBACK;
+			if(init_valid)
+			{
+				init_rc = IRDETO_CLASSIC_FALLBACK;
+			}
 			goto layer2a_cleanup;
 		}
 		if(cta_lr < sizeof(response) + 2)
@@ -1584,7 +1610,7 @@ static int32_t irdeto_card_init_classic(struct s_reader *reader, ATR *newatr)
 	memset(csystem_data->iv, 0, 8);
 
 	rdr_log(reader, "detect irdeto card");
-	if(reader->l2b_signkey_length == 0 && (array_has_nonzero_byte(reader->rsa_mod, 64) > 0) && (!reader->force_irdeto || csystem_data->t0)) // we use rsa from config as camkey
+	if((array_has_nonzero_byte(reader->rsa_mod, 64) > 0) && (!reader->force_irdeto || csystem_data->t0)) // we use rsa from config as camkey
 	{
 		char tmp_dbg[65];
 		rdr_log_dbg(reader, D_READER, "using camkey data from config");
@@ -1607,14 +1633,7 @@ static int32_t irdeto_card_init_classic(struct s_reader *reader, ATR *newatr)
 	{
 		if(csystem_data->t0 == 1)
 		{
-			if(reader->l2b_signkey_length > 0)
-			{
-				rdr_log(reader, "WARNING: classic fallback does not reuse rsakey (configured as dynamic RSA modulus); unset l2b_signkey to use rsakey as static CamKeyData");
-			}
-			else
-			{
-				rdr_log(reader, "WARNING: T0 protocol card can require the CamKey from config");
-			}
+			rdr_log(reader, "WARNING: T0 protocol card can require the CamKey from config");
 		}
 		else
 		{
@@ -1627,12 +1646,17 @@ static int32_t irdeto_card_init_classic(struct s_reader *reader, ATR *newatr)
 	 */
 	if(csystem_data->t0 == 1)
 	{
-		if(irdeto_t0_get_resp(reader, sc_T0SCDetails, sizeof(sc_T0SCDetails), T0GET, 0x00, 0x00,
-							  cta_res, &cta_lr, (uint16_t)(anspadd + 6 + 2)) != OK)
+		enum irdeto_t0_rc t0rc = irdeto_t0_cmd_get_resp(reader, sc_T0SCDetails, 0x9015, T0GET, 0x00,
+														cta_res, &cta_lr, anspadd + 6 + 2, false);
+		if(t0rc == IRDETO_T0_IO_ERROR)
 		{
 			return ERROR;
 		}
-		rdr_log(reader, "Irdeto SC %0x version %0x revision %0x, patch level %0x", cta_res[0 + anspadd], cta_res[1 + anspadd], cta_res[2 + anspadd], cta_res[5 + anspadd]);
+		if(t0rc == IRDETO_T0_OK)
+		{
+			rdr_log(reader, "Irdeto SC %0x version %0x revision %0x, patch level %0x",
+					cta_res[0 + anspadd], cta_res[1 + anspadd], cta_res[2 + anspadd], cta_res[5 + anspadd]);
+		}
 	}
 	else
 	{
@@ -2623,20 +2647,25 @@ void irdeto_add_emm_header(EMM_PACKET *ep)
 
 #define ADDRLEN 4 // Address length in EMM commands
 
-/* Decrypt the 0x24/0x1D EMM key record before the usual address check and
- * card write using configured external EMM roots; store the two resulting
- * ECM mode-4/mode-6 DES keys in reader state. */
-static int32_t irdeto_emm_modekeys_update(struct s_reader *reader, EMM_PACKET *ep)
+/* Decrypt a copy of the 0x24/0x1D EMM key record before the usual address
+ * check and card write using configured external EMM roots; store the two
+ * resulting ECM mode-4/mode-6 DES keys in reader state without modifying ep. */
+static int32_t irdeto_emm_modekeys_update(struct s_reader *reader, const EMM_PACKET *ep)
 {
 	struct irdeto_data *csystem_data = reader->csystem_data;
-	uint8_t *emm = ep->emm;
-	uint32_t first[32], second[32];
+	const uint8_t *emm = ep->emm;
+	uint32_t first[32] = { 0 }, second[32] = { 0 };
 	uint8_t derived[16] = { 0 };
+	uint8_t blocks[24];
 	char dump[17] = { 0 };
 
-	if(!csystem_data || ep->emmlen < 10)
+	if(!csystem_data)
 	{
 		return ERROR;
+	}
+	if(ep->emmlen < 10)
+	{
+		return OK;
 	}
 	if((((emm[1] & 0x0F) << 8) | emm[2]) != 0x24 || emm[9] != 0x1D)
 	{
@@ -2646,12 +2675,13 @@ static int32_t irdeto_emm_modekeys_update(struct s_reader *reader, EMM_PACKET *e
 	{
 		return ERROR;
 	}
+	memcpy(blocks, emm + 13, sizeof(blocks));
 	if(reader->caid == 0x0648 || reader->caid == 0x0650)
 	{
 		if(!csystem_data->emmseed_ready)
 		{
-			rdr_log_dbg(reader, D_READER | D_EMM, "Irdeto key EMM passed unchanged: irdeto_emmseed is not configured");
-			return OK;
+			rdr_log_dbg(reader, D_READER | D_EMM, "Irdeto key EMM ignored: irdeto_emmseed is not configured");
+			goto cleanup;
 		}
 		derived[14] = emm[10];
 		derived[15] = emm[11];
@@ -2665,42 +2695,41 @@ static int32_t irdeto_emm_modekeys_update(struct s_reader *reader, EMM_PACKET *e
 		}
 		des_set_key(derived, first);
 		des_set_key(derived + 8, second);
-		for(size_t offset = 13; offset <= 29; offset += 8)
+		for(size_t offset = 0; offset < sizeof(blocks); offset += 8)
 		{
-			des(emm + offset, first, 0);
-			des(emm + offset, second, 1);
-			des(emm + offset, first, 0);
+			des(blocks + offset, first, 0);
+			des(blocks + offset, second, 1);
+			des(blocks + offset, first, 0);
 		}
 	}
 	else
 	{
 		if(!csystem_data->tweak_key_ready)
 		{
-			rdr_log_dbg(reader, D_READER | D_EMM, "Irdeto key EMM passed unchanged: irdeto_tweak_key is not configured for CAID %04X", reader->caid);
-			return OK;
+			rdr_log_dbg(reader, D_READER | D_EMM, "Irdeto key EMM ignored: irdeto_tweak_key is not configured for CAID %04X", reader->caid);
+			goto cleanup;
 		}
 		des_set_key(csystem_data->tweak_key, first);
-		for(size_t offset = 13; offset <= 29; offset += 8)
+		for(size_t offset = 0; offset < sizeof(blocks); offset += 8)
 		{
-			des(emm + offset, first, 0);
+			des(blocks + offset, first, 0);
 		}
 	}
 	for(size_t i = 0; i < 8; i++)
 	{
-		if(emm[29 + i] != (uint8_t)(emm[13 + i] ^ emm[21 + i]))
+		if(blocks[16 + i] != (uint8_t)(blocks[i] ^ blocks[8 + i]))
 		{
 			rdr_log_dbg(reader, D_READER | D_EMM, "Irdeto key EMM XOR check mismatch, mode keys not updated");
 			goto cleanup;
 		}
 	}
 	if(csystem_data->modekeys_ready &&
-	   memcmp(csystem_data->modekeys, emm + 13, 8) == 0 &&
-	   memcmp(csystem_data->modekeys + 8, emm + 21, 8) == 0)
+	   memcmp(csystem_data->modekeys, blocks, 16) == 0)
 	{
 		rdr_log_dbg(reader, D_READER | D_EMM, "Irdeto ECM mode keys ignored (already known)");
 		goto cleanup;
 	}
-	memcpy(csystem_data->modekeys, emm + 13, 16);
+	memcpy(csystem_data->modekeys, blocks, 16);
 	des_set_key(csystem_data->modekeys, csystem_data->modekey_ks[0]);
 	des_set_key(csystem_data->modekeys + 8, csystem_data->modekey_ks[1]);
 	csystem_data->modekeys_ready = true;
@@ -2711,6 +2740,7 @@ static int32_t irdeto_emm_modekeys_update(struct s_reader *reader, EMM_PACKET *e
 				cs_hexdump(0, csystem_data->modekeys + 8, 8, dump, sizeof(dump)));
 cleanup:
 	l2b_zero_mem(dump, sizeof(dump));
+	l2b_zero_mem(blocks, sizeof(blocks));
 	l2b_zero_mem(first, sizeof(first));
 	l2b_zero_mem(second, sizeof(second));
 	l2b_zero_mem(derived, sizeof(derived));
@@ -2838,10 +2868,10 @@ static int32_t irdeto_do_emm(struct s_reader *reader, EMM_PACKET *ep)
 				sc_T0_Cmd[4] = (uint8_t)anslength;
 				reader_chk_cmd(sc_T0_Cmd, anslength + 2);
 
-				if(csystem_data->l2b_active && cta_lr > 10)
+				if(csystem_data->l2b_active && cta_lr > 11)
 				{
 					int32_t emm_enc_len = cta_res[7];
-					if(emm_enc_len >= 8 && (8 + emm_enc_len + 2) <= (int32_t)cta_lr && (8 + emm_enc_len + 2) <= CTA_RES_LEN)
+					if(emm_enc_len >= 8 && (8 + emm_enc_len + 3) <= (int32_t)cta_lr && (8 + emm_enc_len + 3) <= CTA_RES_LEN)
 					{
 						irdeto_l2b_des_cbc_decrypt(csystem_data->camkey, csystem_data->iv,
 												   cta_res + 8, emm_enc_len);
@@ -2976,7 +3006,10 @@ static int32_t irdeto_card_info(struct s_reader *reader)
 	{
 		rdr_log_dbg(reader, D_READER, "max chids: %d, %d, %d, %d",
 				cta_res[6 + anspadd], cta_res[7 + anspadd], cta_res[8 + anspadd], cta_res[9 + anspadd]);
+	}
 
+	if(cc2_ok || csystem_data->t0 == 1)
+	{
 		/*
 		 * Provider 2
 		 */
